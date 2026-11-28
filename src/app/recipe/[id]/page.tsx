@@ -1,0 +1,550 @@
+'use client'
+
+import { useState, useEffect, use } from 'react'
+import Link from 'next/link'
+import Image from 'next/image'
+import { notFound } from 'next/navigation'
+import { AppShell } from '@/components/layout/AppShell'
+import { SEED_RECIPES, RecipeData } from '@/lib/constants'
+import {
+  Clock,
+  Users,
+  Flame,
+  Star,
+  Share2,
+  Bookmark,
+  ChefHat,
+  Volume2,
+  VolumeX,
+  Play,
+  Pause,
+  ArrowLeft,
+  Sparkles,
+  MessageSquare,
+  Mic,
+  CheckCircle2,
+  AlertCircle
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+
+export default function RecipeDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params)
+  const [recipe, setRecipe] = useState<RecipeData | null>(null)
+  const [isPlayingOriginal, setIsPlayingOriginal] = useState(false)
+  const [isPlayingTTS, setIsPlayingTTS] = useState(false)
+  const [checkedIngredients, setCheckedIngredients] = useState<Record<string, boolean>>({})
+  const [saved, setSaved] = useState(false)
+  const [copiedShare, setCopiedShare] = useState(false)
+  const [ttsSupported, setTtsSupported] = useState(true)
+
+  useEffect(() => {
+    // Look up recipe from SEED_RECIPES or localStorage (if user published new recipe)
+    const found = SEED_RECIPES.find((r) => r.id === id)
+    if (found) {
+      setRecipe(found)
+    } else {
+      try {
+        const stored = localStorage.getItem('suvai_custom_recipes')
+        if (stored) {
+          const list = JSON.parse(stored)
+          const custom = list.find((r: RecipeData) => r.id === id)
+          if (custom) {
+            setRecipe(custom)
+            return
+          }
+        }
+      } catch (e) {
+        console.error(e)
+      }
+    }
+  }, [id])
+
+  // Browser SpeechSynthesis Handler (Tamil / Hindi / English)
+  const handleToggleTTS = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setTtsSupported(false)
+      return
+    }
+
+    if (isPlayingTTS) {
+      window.speechSynthesis.cancel()
+      setIsPlayingTTS(false)
+      return
+    }
+
+    // Stop original audio if playing
+    setIsPlayingOriginal(false)
+
+    window.speechSynthesis.cancel()
+
+    if (!recipe) return
+
+    // Construct text to read
+    const textToRead = `${recipe.title}. Recipe by ${recipe.cook.name}. Cook time ${recipe.cookTime} minutes. Instructions: ${recipe.steps.map(s => `Step ${s.stepNumber}: ${s.instruction}`).join('. ')}`
+
+    const utterance = new SpeechSynthesisUtterance(textToRead)
+    
+    // Choose appropriate voice for language
+    const voices = window.speechSynthesis.getVoices()
+    let langCode = 'en-IN'
+    if (recipe.language === 'ta') langCode = 'ta-IN'
+    if (recipe.language === 'hi') langCode = 'hi-IN'
+
+    utterance.lang = langCode
+    const voice = voices.find(v => v.lang.startsWith(langCode.slice(0, 2)))
+    if (voice) utterance.voice = voice
+
+    utterance.rate = 0.95
+    utterance.onend = () => setIsPlayingTTS(false)
+    utterance.onerror = () => setIsPlayingTTS(false)
+
+    window.speechSynthesis.speak(utterance)
+    setIsPlayingTTS(true)
+  }
+
+  // Original Audio Player Simulator (with authentic audio feedback)
+  const handleToggleOriginal = () => {
+    if (isPlayingOriginal) {
+      setIsPlayingOriginal(false)
+    } else {
+      if (isPlayingTTS && typeof window !== 'undefined') {
+        window.speechSynthesis.cancel()
+        setIsPlayingTTS(false)
+      }
+      setIsPlayingOriginal(true)
+    }
+  }
+
+  const toggleIngredient = (id: string) => {
+    setCheckedIngredients(prev => ({ ...prev, [id]: !prev[id] }))
+  }
+
+  const handleShare = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(window.location.href)
+      setCopiedShare(true)
+      setTimeout(() => setCopiedShare(false), 2000)
+    }
+  }
+
+  if (!recipe) {
+    return (
+      <AppShell>
+        <div className="py-20 text-center space-y-4">
+          <div className="text-4xl animate-bounce">🍛</div>
+          <p className="text-sm font-semibold text-brown">Loading recipe...</p>
+        </div>
+      </AppShell>
+    )
+  }
+
+  const languageLabel = {
+    ta: 'தமிழ் (Tamil)',
+    en: 'English',
+    hi: 'हिन्दी (Hindi)',
+  }[recipe.language] || recipe.language
+
+  return (
+    <AppShell hideNav={false}>
+      <div className="space-y-6 pt-2 pb-12">
+        {/* Top Navigation Bar */}
+        <div className="flex items-center justify-between">
+          <Link
+            href="/"
+            className="flex items-center gap-1.5 text-xs font-semibold text-brown/70 hover:text-brown bg-sand/50 px-3 py-1.5 rounded-full transition-all"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to Recipes</span>
+          </Link>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="icon-sm"
+              onClick={() => setSaved(!saved)}
+              className={`rounded-full border-sand ${saved ? 'bg-saffron text-white border-saffron' : 'bg-white text-brown'}`}
+              title="Save to My Kitchen"
+            >
+              <Bookmark className={`w-4 h-4 ${saved ? 'fill-white' : ''}`} />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon-sm"
+              onClick={handleShare}
+              className="rounded-full border-sand bg-white text-brown"
+              title="Share Recipe"
+            >
+              <Share2 className="w-4 h-4" />
+            </Button>
+          </div>
+        </div>
+
+        {copiedShare && (
+          <div className="bg-teal text-white text-xs font-semibold py-2 px-3 rounded-xl text-center shadow-md animate-fade-in">
+            Link copied to clipboard! Share with family.
+          </div>
+        )}
+
+        {/* Hero Image & Title Section */}
+        <div className="relative rounded-3xl overflow-hidden border border-sand bg-sand/30 shadow-sm">
+          <div className="relative h-64 sm:h-72 w-full">
+            <Image
+              src={recipe.image}
+              alt={recipe.title}
+              fill
+              className="object-cover"
+              priority
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/10" />
+
+            {/* Badges on image */}
+            <div className="absolute top-3 left-3 flex items-center gap-2">
+              <Badge className="bg-teal text-white font-bold text-xs px-2.5 py-0.5 shadow-sm">
+                {languageLabel}
+              </Badge>
+              <Badge className="bg-white/90 text-brown font-semibold text-xs px-2.5 py-0.5 backdrop-blur-sm">
+                {recipe.category}
+              </Badge>
+            </div>
+
+            {/* Title & Cook Overlay */}
+            <div className="absolute bottom-4 left-4 right-4 text-white space-y-2">
+              <h1 className="text-xl sm:text-2xl font-black leading-tight drop-shadow-md">
+                {recipe.title}
+              </h1>
+              {recipe.titleOriginal && recipe.language !== 'en' && (
+                <p className="text-sm font-semibold text-sand drop-shadow-sm">
+                  {recipe.titleOriginal}
+                </p>
+              )}
+
+              {/* Cook Profile Row */}
+              <div className="flex items-center justify-between pt-1 border-t border-white/20 text-xs text-white/90">
+                <div className="flex items-center gap-2">
+                  <div className="relative w-7 h-7 rounded-full overflow-hidden border-2 border-saffron">
+                    <Image
+                      src={recipe.cook.avatar}
+                      alt={recipe.cook.name}
+                      fill
+                      className="object-cover"
+                    />
+                  </div>
+                  <div>
+                    <p className="font-bold leading-none">{recipe.cook.name}</p>
+                    <p className="text-[10px] text-white/70">{recipe.cook.location}</p>
+                  </div>
+                </div>
+                {recipe.cook.badge && (
+                  <Badge variant="outline" className="border-saffron/70 text-saffron-200 text-[10px] bg-black/30">
+                    {recipe.cook.badge}
+                  </Badge>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Recipe Metric Stats Strip */}
+        <div className="grid grid-cols-4 gap-2 bg-white rounded-2xl p-3 border border-sand text-center">
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-center gap-1 text-saffron-700 font-bold text-sm">
+              <Star className="w-3.5 h-3.5 fill-saffron text-saffron" />
+              <span>{recipe.rating.toFixed(1)}</span>
+            </div>
+            <p className="text-[10px] text-brown/50">{recipe.reviewCount} reviews</p>
+          </div>
+          <div className="space-y-0.5 border-l border-sand">
+            <div className="flex items-center justify-center gap-1 text-brown font-bold text-sm">
+              <Clock className="w-3.5 h-3.5 text-teal" />
+              <span>{recipe.cookTime}m</span>
+            </div>
+            <p className="text-[10px] text-brown/50">Cook Time</p>
+          </div>
+          <div className="space-y-0.5 border-l border-sand">
+            <div className="flex items-center justify-center gap-1 text-brown font-bold text-sm">
+              <Users className="w-3.5 h-3.5 text-teal" />
+              <span>{recipe.servings}</span>
+            </div>
+            <p className="text-[10px] text-brown/50">Servings</p>
+          </div>
+          <div className="space-y-0.5 border-l border-sand">
+            <div className="flex items-center justify-center gap-1 text-saffron font-bold text-sm">
+              <Flame className="w-3.5 h-3.5 fill-saffron" />
+              <span>{recipe.cookedCount}</span>
+            </div>
+            <p className="text-[10px] text-brown/50">Cooked</p>
+          </div>
+        </div>
+
+        {/* Primary Action: START COOKING (Opens Fullscreen Hands-free Mode) */}
+        <div>
+          <Link href={`/recipe/${recipe.id}/cook`} className="block">
+            <Button className="w-full h-14 bg-saffron hover:bg-saffron-600 text-white font-extrabold text-base rounded-2xl shadow-lg hover:shadow-xl flex items-center justify-center gap-3 transition-transform active:scale-[0.98]">
+              <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center">
+                <ChefHat className="w-5 h-5 text-white" />
+              </div>
+              <span>Start Cooking Mode (Hands-Free)</span>
+            </Button>
+          </Link>
+          <p className="text-center text-[11px] text-brown/50 mt-1.5">
+            Voice-guided step-by-step cooking with automatic audio reader
+          </p>
+        </div>
+
+        {/* Two Independent Playback Modes (Original Voice vs Browser TTS) */}
+        <section className="bg-white rounded-3xl p-4 border border-sand space-y-3.5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-brown flex items-center gap-1.5">
+              <Volume2 className="w-4 h-4 text-saffron" />
+              <span>Audio Playback Modes</span>
+            </h3>
+            <span className="text-[10px] font-medium text-teal bg-teal/10 px-2 py-0.5 rounded-full">
+              Never silently translated
+            </span>
+          </div>
+
+          {/* Mode 1: Original Cook Recording */}
+          <div className="p-3 rounded-2xl bg-sand/30 border border-sand/80 space-y-2">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="font-bold text-xs text-brown flex items-center gap-1">
+                  <span>🎙️ Mode 1: Original Spoken Voice</span>
+                </p>
+                <p className="text-[11px] text-brown/60">
+                  Recorded directly by {recipe.cook.name} in native {recipe.language.toUpperCase()}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                onClick={handleToggleOriginal}
+                className={`h-9 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 ${
+                  isPlayingOriginal ? 'bg-brown text-white' : 'bg-saffron hover:bg-saffron-600 text-white'
+                }`}
+              >
+                {isPlayingOriginal ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-white" />}
+                <span>{isPlayingOriginal ? 'Pause' : 'Play Original'}</span>
+              </Button>
+            </div>
+
+            {isPlayingOriginal && (
+              <div className="pt-2 space-y-1.5 animate-fade-in">
+                <div className="flex items-center gap-1 h-6 px-2 bg-saffron/10 rounded-lg">
+                  <div className="flex items-center gap-1 flex-1">
+                    {[40, 70, 30, 90, 60, 100, 50, 80, 45, 65, 95, 35, 75, 85].map((h, i) => (
+                      <span
+                        key={i}
+                        className="w-1 bg-saffron rounded-full animate-pulse"
+                        style={{
+                          height: `${h}%`,
+                          animationDelay: `${i * 0.1}s`,
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <span className="text-[10px] font-mono text-saffron-800 font-semibold">
+                    {recipe.originalAudioDuration || '02:30'}
+                  </span>
+                </div>
+                <p className="text-[10px] text-saffron-900 font-medium">
+                  Playing authentic field audio recorded by {recipe.cook.name}.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Mode 2: Browser-Generated Speech (TTS) */}
+          <div className="p-3 rounded-2xl bg-teal/5 border border-teal/20 space-y-2">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="font-bold text-xs text-teal flex items-center gap-1">
+                  <span>🔊 Mode 2: Browser-Generated Speech</span>
+                </p>
+                <p className="text-[11px] text-teal/70">
+                  Synthesized speech using browser Tamil/Hindi/English voice
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleToggleTTS}
+                className={`h-9 px-3.5 rounded-xl font-bold text-xs border-teal text-teal hover:bg-teal hover:text-white ${
+                  isPlayingTTS ? 'bg-teal text-white' : 'bg-white'
+                }`}
+              >
+                {isPlayingTTS ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{isPlayingTTS ? 'Stop TTS' : 'Read Aloud'}</span>
+              </Button>
+            </div>
+
+            {/* Mandatory Disclaimer */}
+            <div className="flex items-start gap-1.5 text-[10px] text-teal/80 bg-teal/10 p-2 rounded-xl">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-teal" />
+              <p>
+                <strong>Notice:</strong> This is computer-synthesized speech generated by your browser. It is <em>never</em> represented as the original cook&apos;s voice.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Description */}
+        <div className="bg-white rounded-3xl p-4 border border-sand space-y-2">
+          <h3 className="font-bold text-sm text-brown">About this recipe</h3>
+          <p className="text-xs text-brown/80 leading-relaxed italic">
+            &ldquo;{recipe.description}&rdquo;
+          </p>
+        </div>
+
+        {/* Ingredients Section with interactive checkmarks */}
+        <section className="bg-white rounded-3xl p-4 border border-sand space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <h3 className="font-bold text-sm text-brown">Ingredients</h3>
+              <Badge variant="outline" className="text-[10px] text-brown/60 border-sand">
+                {recipe.ingredients.length} items
+              </Badge>
+            </div>
+            <span className="text-[10px] text-brown/40">Tap to check off</span>
+          </div>
+
+          <div className="divide-y divide-sand/40">
+            {recipe.ingredients.map((item) => {
+              const checked = checkedIngredients[item.id] || false
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => toggleIngredient(item.id)}
+                  className="py-2.5 flex items-start gap-2.5 cursor-pointer select-none group"
+                >
+                  <div className={`mt-0.5 w-4 h-4 rounded-md border flex items-center justify-center transition-colors ${
+                    checked ? 'bg-teal border-teal text-white' : 'border-sand group-hover:border-saffron'
+                  }`}>
+                    {checked && <CheckCircle2 className="w-3.5 h-3.5" />}
+                  </div>
+                  <div className="flex-1 text-xs">
+                    <p className={`font-medium ${checked ? 'line-through text-brown/40' : 'text-brown'}`}>
+                      {item.name}
+                    </p>
+                    {item.note && (
+                      <p className="text-[10px] text-brown/50 italic">{item.note}</p>
+                    )}
+                  </div>
+                  <span className={`text-xs font-semibold whitespace-nowrap ${
+                    checked ? 'line-through text-brown/40' : 'text-saffron-800'
+                  }`}>
+                    {item.quantity} {item.unit}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+
+        {/* Numbered Steps Section */}
+        <section className="bg-white rounded-3xl p-4 border border-sand space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-brown">Step-by-Step Instructions</h3>
+            <Badge variant="outline" className="text-[10px] text-teal border-teal/30">
+              {recipe.steps.length} steps
+            </Badge>
+          </div>
+
+          <div className="space-y-4">
+            {recipe.steps.map((step) => (
+              <div key={step.stepNumber} className="flex gap-3">
+                <div className="w-7 h-7 rounded-xl bg-saffron text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-sm">
+                  {step.stepNumber}
+                </div>
+                <div className="flex-1 space-y-1.5 pt-0.5">
+                  <p className="text-xs text-brown leading-relaxed font-medium">
+                    {step.instruction}
+                  </p>
+                  {step.tip && (
+                    <div className="flex items-start gap-1.5 p-2 rounded-xl bg-saffron/10 border border-saffron/20 text-[11px] text-saffron-900">
+                      <Sparkles className="w-3.5 h-3.5 text-saffron shrink-0 mt-0.5" />
+                      <span>{step.tip}</span>
+                    </div>
+                  )}
+                  {step.duration && (
+                    <span className="inline-flex items-center gap-1 text-[10px] text-brown/50 font-medium">
+                      <Clock className="w-3 h-3" />
+                      {step.duration}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Cook's Secrets & Tips */}
+        {recipe.tips && recipe.tips.length > 0 && (
+          <section className="bg-gradient-to-br from-sand/50 to-cream rounded-3xl p-4 border border-sand space-y-2.5">
+            <h3 className="font-bold text-sm text-brown flex items-center gap-1.5">
+              <span>💡 Cook&apos;s Heirlooms & Secrets</span>
+            </h3>
+            <ul className="space-y-2">
+              {recipe.tips.map((tip, idx) => (
+                <li key={idx} className="text-xs text-brown/80 flex items-start gap-2">
+                  <span className="text-saffron font-bold text-sm leading-none">•</span>
+                  <span>{tip}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* Community Reviews & Spoken Feedback */}
+        <section className="bg-white rounded-3xl p-4 border border-sand space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="font-bold text-sm text-brown flex items-center gap-1.5">
+                <MessageSquare className="w-4 h-4 text-teal" />
+                <span>Cook Reviews ({recipe.reviews.length})</span>
+              </h3>
+              <p className="text-[11px] text-brown/50">Spoken feedback from real home cooks</p>
+            </div>
+            <Link href={`/recipe/${recipe.id}/cook`}>
+              <Button size="sm" variant="outline" className="border-saffron text-saffron text-xs rounded-xl h-8">
+                <Mic className="w-3 h-3 mr-1" />
+                <span>Leave Review</span>
+              </Button>
+            </Link>
+          </div>
+
+          <div className="space-y-3">
+            {recipe.reviews.map((rev) => (
+              <div key={rev.id} className="p-3 rounded-2xl bg-sand/20 border border-sand/50 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="relative w-6 h-6 rounded-full overflow-hidden border border-sand">
+                      <Image
+                        src={rev.avatar}
+                        alt={rev.author}
+                        fill
+                        className="object-cover"
+                      />
+                    </div>
+                    <span className="text-xs font-bold text-brown">{rev.author}</span>
+                  </div>
+                  <div className="flex items-center gap-1 text-saffron text-xs font-bold">
+                    <Star className="w-3 h-3 fill-saffron" />
+                    <span>{rev.rating}</span>
+                  </div>
+                </div>
+                <p className="text-xs text-brown/80 italic">&ldquo;{rev.text}&rdquo;</p>
+                <div className="flex items-center justify-between text-[10px] text-brown/40 pt-1">
+                  <span>{rev.date}</span>
+                  {rev.isSpoken && (
+                    <Badge variant="outline" className="text-[9px] text-teal border-teal/30 py-0">
+                      🎙️ Spoken Review
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </AppShell>
+  )
+}

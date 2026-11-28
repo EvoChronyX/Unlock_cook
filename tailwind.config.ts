@@ -1,0 +1,125 @@
+import type { Config } from 'tailwindcss'
+
+const config: Config = {
+  darkMode: ['class'],
+  content: ['./src/**/*.{ts,tsx}'],
+  theme: {
+    extend: {
+      colors: {
+        primary: {
+          DEFAULT: '#FFA400',
+          50: '#FFF7E6',
+          100: '#FFEDCC',
+          200: '#FFDB99',
+          300: '#FFC966',
+          400: '#FFB633',
+          500: '#FFA400',
+          600: '#E08F00',
+          700: '#B87500',
+          800: '#8F5B00',
+          900: '#664100',
+        },
+        secondary: {
+          DEFAULT: '#00A896',
+          50: '#E6F7F5',
+          100: '#CCEEEB',
+          200: '#99DDD6',
+          300: '#66CCC2',
+          400: '#33BBAD',
+          500: '#00A896',
+          600: '#008A7B',
+          700: '#006B60',
+          800: '#004D45',
+          900: '#002E29',
+        },
+        accent: {
+          DEFAULT: '#005B9A',
+          50: '#E6F0F8',
+          100: '#CCE1F0',
+          200: '#99C3E1',
+          300: '#66A5D2',
+          400: '#3387C3',
+          500: '#005B9A',
+          600: '#004B7F',
+          700: '#003A63',
+          800: '#002A48',
+          900: '#00192C',
+        },
+        // Semantic aliases mapped to the new palette
+        saffron: {
+          DEFAULT: '#FFA400',
+          50: '#FFF7E6',
+          100: '#FFEDCC',
+          200: '#FFDB99',
+          300: '#FFC966',
+          400: '#FFB633',
+          500: '#FFA400',
+          600: '#E08F00',
+          700: '#B87500',
+          800: '#8F5B00',
+          900: '#664100',
+        },
+        teal: {
+          DEFAULT: '#00A896',
+          50: '#E6F7F5',
+          100: '#CCEEEB',
+          200: '#99DDD6',
+          300: '#66CCC2',
+          400: '#33BBAD',
+          500: '#00A896',
+          600: '#008A7B',
+          700: '#006B60',
+          800: '#004D45',
+          900: '#002E29',
+        },
+        cream: {
+          DEFAULT: '#F7F7F7',
+        },
+        brown: {
+          DEFAULT: '#2D2A26',
+          50: '#F5F4F3',
+          100: '#EAE8E6',
+          200: '#D5D1CD',
+          300: '#B3ACA5',
+          400: '#8A8178',
+          500: '#2D2A26',
+          600: '#24211E',
+          700: '#1B1916',
+          800: '#12110F',
+          900: '#090807',
+        },
+        sand: {
+          DEFAULT: '#E5E7EB',
+        },
+      },
+      fontFamily: {
+        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
+        tamil: ['"Noto Sans Tamil"', '"Latha"', '"Mukta Malar"', 'system-ui', 'sans-serif'],
+        hindi: ['"Noto Sans Devanagari"', '"Mangal"', '"Nirmala UI"', 'system-ui', 'sans-serif'],
+      },
+      borderRadius: {
+        lg: 'var(--radius)',
+        md: 'calc(var(--radius) - 2px)',
+        sm: 'calc(var(--radius) - 4px)',
+      },
+      keyframes: {
+        'pulse-ring': {
+          '0%': { transform: 'scale(0.95)', opacity: '1' },
+          '70%': { transform: 'scale(1.3)', opacity: '0' },
+          '100%': { transform: 'scale(1.3)', opacity: '0' },
+        },
+        'fade-in': {
+          from: { opacity: '0', transform: 'translateY(8px)' },
+          to: { opacity: '1', transform: 'translateY(0)' },
+        },
+      },
+      animation: {
+        'pulse-ring': 'pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite',
+        'fade-in': 'fade-in 0.3s ease-out',
+      },
+    },
+  },
+  plugins: [],
+}
+
+export default config

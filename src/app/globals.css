@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --color-primary: #FFA400;
+    --color-secondary: #00A896;
+    --color-accent: #005B9A;
+    --color-background: #F7F7F7;
+    --color-text: #2D2A26;
+    --radius: 0.75rem;
+    --background: #F7F7F7;
+    --foreground: #2D2A26;
+  }
+
+  * {
+    @apply border-sand;
+    box-sizing: border-box;
+  }
+
+  html {
+    @apply scroll-smooth;
+  }
+
+  body {
+    background-color: #F7F7F7;
+    color: #2D2A26;
+    @apply antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  /* Tamil font override for language-specific text */
+  [lang="ta"] {
+    @apply font-tamil;
+  }
+
+  /* Devanagari font override */
+  [lang="hi"] {
+    @apply font-hindi;
+  }
+}

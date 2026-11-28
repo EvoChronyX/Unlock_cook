@@ -1,0 +1,171 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Profile {
+  id          String   @id @default(cuid())
+  name        String
+  bio         String?
+  avatarUrl   String?
+  language    String   @default("en")
+  location    String?
+  badge       String?
+  isDemo      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  recipes     Recipe[]
+  reviews     Review[]
+  sessions    CookingSession[]
+
+  @@index([isDemo])
+}
+
+model Recipe {
+  id              String   @id @default(cuid())
+  title           String
+  titleTa         String?
+  titleHi         String?
+  description     String?
+  language        String   @default("en")
+  category        String   @default("Traditional")
+  imageUrl        String?
+  isDemo          Boolean  @default(false)
+  isPublished     Boolean  @default(true)
+  viewCount       Int      @default(0)
+  shareCount      Int      @default(0)
+  cookedCount     Int      @default(0)
+  ratingSum       Float    @default(0)
+  reviewCount     Int      @default(0)
+  bayesianRating  Float    @default(0)
+  trendScore      Float    @default(0)
+  transcript      String?
+  aiStructured    Boolean  @default(false)
+  prepTime        Int?     @default(15)
+  cookTime        Int?     @default(20)
+  servings        Int?     @default(4)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  publishedAt     DateTime? @default(now())
+
+  profileId       String
+  profile         Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  ingredients     Ingredient[]
+  steps           RecipeStep[]
+  tips            RecipeTip[]
+  recordings      Recording[]
+  reviews         Review[]
+  sessions        CookingSession[]
+  analytics       AnalyticsEvent[]
+
+  @@index([language])
+  @@index([category])
+  @@index([isPublished])
+  @@index([bayesianRating])
+  @@index([trendScore])
+  @@index([profileId])
+}
+
+model Ingredient {
+  id        String  @id @default(cuid())
+  name      String
+  quantity  String?
+  unit      String?
+  note      String?
+  orderIdx  Int     @default(0)
+
+  recipeId  String
+  recipe    Recipe  @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@index([recipeId])
+}
+
+model RecipeStep {
+  id          String  @id @default(cuid())
+  stepNumber  Int
+  instruction String  @db.Text
+  duration    String?
+  tip         String?
+
+  recipeId    String
+  recipe      Recipe  @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@index([recipeId])
+}
+
+model RecipeTip {
+  id       String @id @default(cuid())
+  tip      String @db.Text
+
+  recipeId String
+  recipe   Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@index([recipeId])
+}
+
+model Recording {
+  id          String   @id @default(cuid())
+  storageKey  String
+  durationSec Float?
+  mimeType    String   @default("audio/webm")
+  sizeBytes   Int?
+  isDemo      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  recipeId    String
+  recipe      Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@index([recipeId])
+}
+
+model Review {
+  id           String   @id @default(cuid())
+  rating       Int
+  text         String   @db.Text
+  language     String   @default("en")
+  isDemo       Boolean  @default(false)
+  isSpoken     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  recipeId     String
+  recipe       Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  profileId    String
+  profile      Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([recipeId, profileId])
+  @@index([recipeId])
+  @@index([profileId])
+}
+
+model CookingSession {
+  id          String    @id @default(cuid())
+  completed   Boolean   @default(false)
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  recipeId    String
+  recipe      Recipe    @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  profileId   String
+  profile     Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([recipeId, profileId])
+  @@index([recipeId])
+  @@index([profileId])
+}
+
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  eventType String
+  createdAt DateTime @default(now())
+
+  recipeId  String
+  recipe    Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@index([recipeId, eventType])
+}
