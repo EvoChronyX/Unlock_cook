@@ -8,44 +8,70 @@ import { AppShell } from '@/components/layout/AppShell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Mail, Lock, User, ArrowLeft, ChefHat, Star } from 'lucide-react'
+import { Mail, User, ArrowLeft, ChefHat, Star } from 'lucide-react'
 
 function LoginFormContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const redirectTo = searchParams.get('redirect') || '/'
+  const redirectParam = searchParams.get('redirect') || '/'
+  const redirectTo = redirectParam.startsWith('/') && !redirectParam.startsWith('//')
+    ? redirectParam
+    : '/'
 
-  const { loginWithEmail, loginWithGoogle } = useAuth()
+  const { loginWithEmail, signUpWithEmail, loginWithGoogle, authError } = useAuth()
   const [mode, setMode] = useState<'login' | 'signup'>('login')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const handleEmailSubmit = (e: React.FormEvent) => {
+  const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    setMessage('')
 
     if (!email.trim() || !email.includes('@')) {
       setError('Please enter a valid email address.')
-      return
-    }
-    if (password.length < 4) {
-      setError('Password must be at least 4 characters.')
       return
     }
     if (mode === 'signup' && !name.trim()) {
       setError('Please enter your name.')
       return
     }
+    if (!password) {
+      setError('Please enter your password.')
+      return
+    }
 
-    loginWithEmail(email.trim(), mode === 'signup' ? name.trim() : undefined)
-    router.push(redirectTo)
+    setIsSubmitting(true)
+    try {
+      if (mode === 'signup') {
+        const needsFollowUp = await signUpWithEmail(email.trim(), password, name.trim())
+        if (needsFollowUp) {
+          setMessage('To sign up without an email link, disable Confirm email in your Supabase Email provider settings. If you already have an account, choose Sign In.')
+        } else {
+          router.replace(redirectTo)
+        }
+      } else {
+        await loginWithEmail(email.trim(), password)
+        router.replace(redirectTo)
+      }
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : 'Could not complete authentication.')
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
-  const handleGoogleSignIn = () => {
-    loginWithGoogle()
-    router.push(redirectTo)
+  const handleGoogleSignIn = async () => {
+    setError('')
+    try {
+      await loginWithGoogle(redirectTo)
+    } catch (signInError) {
+      setError(signInError instanceof Error ? signInError.message : 'Could not start Google sign-in.')
+    }
   }
 
   return (
@@ -73,6 +99,12 @@ function LoginFormContent() {
           </p>
         </div>
 
+        {(authError || searchParams.get('error')) && (
+          <p role="alert" className="text-xs font-semibold text-red-600 bg-red-50 p-2.5 rounded-xl border border-red-200">
+            {searchParams.get('error') || authError}
+          </p>
+        )}
+
         {/* Mode Toggle */}
         <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F7F7F7] rounded-2xl border border-gray-200">
           <button
@@ -80,6 +112,7 @@ function LoginFormContent() {
             onClick={() => {
               setMode('login')
               setError('')
+              setMessage('')
             }}
             className={`py-2 rounded-xl text-xs font-bold transition-all ${
               mode === 'login'
@@ -94,6 +127,7 @@ function LoginFormContent() {
             onClick={() => {
               setMode('signup')
               setError('')
+              setMessage('')
             }}
             className={`py-2 rounded-xl text-xs font-bold transition-all ${
               mode === 'signup'
@@ -109,7 +143,7 @@ function LoginFormContent() {
         <Button
           type="button"
           variant="outline"
-          onClick={handleGoogleSignIn}
+          onClick={() => void handleGoogleSignIn()}
           className="w-full h-12 rounded-2xl border-gray-300 bg-white hover:bg-[#F7F7F7] text-[#2D2A26] font-semibold text-sm flex items-center justify-center gap-3 shadow-sm"
         >
           <svg className="w-5 h-5" viewBox="0 0 24 24">
@@ -141,8 +175,8 @@ function LoginFormContent() {
           <div className="border-t border-gray-200 w-full" />
         </div>
 
-        {/* Email & Password Form */}
-        <form onSubmit={handleEmailSubmit} className="space-y-4">
+        {/* Email and password form */}
+        <form onSubmit={(event) => void handleEmailSubmit(event)} className="space-y-4">
           {mode === 'signup' && (
             <div className="space-y-1.5">
               <Label htmlFor="name" className="text-xs font-semibold text-gray-700">
@@ -156,6 +190,7 @@ function LoginFormContent() {
                   placeholder="e.g. Meenakshi Sundaram"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
+                  required
                   className="pl-10 h-11 rounded-xl bg-[#F7F7F7] border-gray-200 text-sm"
                 />
               </div>
@@ -174,6 +209,8 @@ function LoginFormContent() {
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                autoComplete="email"
+                required
                 className="pl-10 h-11 rounded-xl bg-[#F7F7F7] border-gray-200 text-sm"
               />
             </div>
@@ -183,30 +220,39 @@ function LoginFormContent() {
             <Label htmlFor="password" className="text-xs font-semibold text-gray-700">
               Password
             </Label>
-            <div className="relative">
-              <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-              <Input
-                id="password"
-                type="password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="pl-10 h-11 rounded-xl bg-[#F7F7F7] border-gray-200 text-sm"
-              />
-            </div>
+            <Input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              required
+              className="h-11 rounded-xl bg-[#F7F7F7] border-gray-200 text-sm"
+            />
           </div>
 
-          {error && (
-            <p className="text-xs font-semibold text-red-600 bg-red-50 p-2.5 rounded-xl border border-red-200">
-              {error}
+          {mode === 'signup' && (
+            <p className="text-[11px] text-gray-500">
+              For instant signup without an email link, turn off email confirmation in Supabase Auth settings.
+            </p>
+          )}
+
+          {(error || message) && (
+            <p className={`text-xs font-semibold p-2.5 rounded-xl border ${
+              error
+                ? 'text-red-600 bg-red-50 border-red-200'
+                : 'text-green-700 bg-green-50 border-green-200'
+            }`}>
+              {error || message}
             </p>
           )}
 
           <Button
             type="submit"
+            disabled={isSubmitting}
             className="w-full h-12 bg-[#FFA400] hover:bg-[#E08F00] text-white font-bold rounded-2xl text-sm shadow-md"
           >
-            {mode === 'login' ? 'Sign In' : 'Create Account'}
+            {isSubmitting ? 'Please wait...' : mode === 'login' ? 'Sign in with email' : 'Create account'}
           </Button>
         </form>
 

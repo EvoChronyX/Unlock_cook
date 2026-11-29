@@ -1,11 +1,13 @@
 'use client'
 
-import { useState, useEffect, use } from 'react'
+import { useState, useEffect, use, useRef } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
-import { notFound } from 'next/navigation'
+import { useRouter } from 'next/navigation'
 import { AppShell } from '@/components/layout/AppShell'
-import { SEED_RECIPES, RecipeData } from '@/lib/constants'
+import { SuvaiAvatar } from '@/components/ui/SuvaiAvatar'
+import { useRecipe } from '@/hooks/use-recipes'
+import { useAuth } from '@/context/AuthContext'
 import {
   Clock,
   Users,
@@ -30,35 +32,49 @@ import { Badge } from '@/components/ui/badge'
 
 export default function RecipeDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const [recipe, setRecipe] = useState<RecipeData | null>(null)
+  const router = useRouter()
+  const { isLoggedIn } = useAuth()
+  const { recipe, isLoading, error } = useRecipe(id)
+  const audioRef = useRef<HTMLAudioElement>(null)
   const [isPlayingOriginal, setIsPlayingOriginal] = useState(false)
   const [isPlayingTTS, setIsPlayingTTS] = useState(false)
   const [checkedIngredients, setCheckedIngredients] = useState<Record<string, boolean>>({})
   const [saved, setSaved] = useState(false)
   const [copiedShare, setCopiedShare] = useState(false)
+  const [shareError, setShareError] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
   const [ttsSupported, setTtsSupported] = useState(true)
 
   useEffect(() => {
-    // Look up recipe from SEED_RECIPES or localStorage (if user published new recipe)
-    const found = SEED_RECIPES.find((r) => r.id === id)
-    if (found) {
-      setRecipe(found)
-    } else {
-      try {
-        const stored = localStorage.getItem('suvai_custom_recipes')
-        if (stored) {
-          const list = JSON.parse(stored)
-          const custom = list.find((r: RecipeData) => r.id === id)
-          if (custom) {
-            setRecipe(custom)
-            return
-          }
-        }
-      } catch (e) {
-        console.error(e)
-      }
-    }
+    const requestId = crypto.randomUUID()
+    fetch(`/api/recipes/${id}/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event_type: 'view', request_id: requestId }),
+    }).catch((eventError) => console.error('Could not record recipe view:', eventError))
   }, [id])
+
+  useEffect(() => {
+    if (!isLoggedIn) {
+      setSaved(false)
+      return
+    }
+
+    const controller = new AbortController()
+    fetch(`/api/recipes/${id}/save`, { signal: controller.signal })
+      .then(async (response) => {
+        if (response.status === 401) return
+        const result = await response.json() as { saved?: boolean; error?: string }
+        if (!response.ok) throw new Error(result.error || 'Could not load save status.')
+        setSaved(!!result.saved)
+      })
+      .catch((saveStatusError: unknown) => {
+        if (saveStatusError instanceof Error && saveStatusError.name === 'AbortError') return
+        setSaveError(saveStatusError instanceof Error ? saveStatusError.message : 'Could not load save status.')
+      })
+    return () => controller.abort()
+  }, [id, isLoggedIn])
 
   // Browser SpeechSynthesis Handler (Tamil / Hindi / English)
   const handleToggleTTS = () => {
@@ -104,15 +120,20 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
   }
 
   // Original Audio Player Simulator (with authentic audio feedback)
-  const handleToggleOriginal = () => {
+  const handleToggleOriginal = async () => {
+    if (!audioRef.current || !recipe?.audioSampleUrl) return
     if (isPlayingOriginal) {
-      setIsPlayingOriginal(false)
-    } else {
-      if (isPlayingTTS && typeof window !== 'undefined') {
-        window.speechSynthesis.cancel()
-        setIsPlayingTTS(false)
-      }
-      setIsPlayingOriginal(true)
+      audioRef.current.pause()
+      return
+    }
+    if (isPlayingTTS && typeof window !== 'undefined') {
+      window.speechSynthesis.cancel()
+      setIsPlayingTTS(false)
+    }
+    try {
+      await audioRef.current.play()
+    } catch (playError) {
+      console.error('Original audio playback failed:', playError)
     }
   }
 
@@ -120,20 +141,62 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
     setCheckedIngredients(prev => ({ ...prev, [id]: !prev[id] }))
   }
 
-  const handleShare = () => {
+  const handleShare = async () => {
+    setShareError('')
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(window.location.href)
-      setCopiedShare(true)
-      setTimeout(() => setCopiedShare(false), 2000)
+      try {
+        await navigator.clipboard.writeText(window.location.href)
+        const requestId = crypto.randomUUID()
+        const response = await fetch(`/api/recipes/${id}/events`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ event_type: 'share', request_id: requestId }),
+        })
+        if (!response.ok) console.error('Share link copied but analytics event could not be recorded.')
+        setCopiedShare(true)
+        setTimeout(() => setCopiedShare(false), 2000)
+      } catch (shareError) {
+        setShareError(shareError instanceof Error ? shareError.message : 'Could not copy the recipe link.')
+      }
+    } else {
+      setShareError('Clipboard access is unavailable in this browser.')
     }
   }
 
-  if (!recipe) {
+  const handleSave = async () => {
+    if (!isLoggedIn) {
+      router.push(`/login?redirect=${encodeURIComponent(`/recipe/${id}`)}`)
+      return
+    }
+    setIsSaving(true)
+    setSaveError('')
+    try {
+      const response = await fetch(`/api/recipes/${id}/save`, { method: saved ? 'DELETE' : 'POST' })
+      const result = await response.json() as { saved?: boolean; error?: string }
+      if (!response.ok) throw new Error(result.error || 'Could not update saved recipes.')
+      setSaved(!!result.saved)
+    } catch (requestError) {
+      setSaveError(requestError instanceof Error ? requestError.message : 'Could not update saved recipes.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  if (isLoading) {
     return (
       <AppShell>
         <div className="py-20 text-center space-y-4">
           <div className="text-4xl animate-bounce">🍛</div>
           <p className="text-sm font-semibold text-brown">Loading recipe...</p>
+        </div>
+      </AppShell>
+    )
+  }
+  if (!recipe) {
+    return (
+      <AppShell>
+        <div role="alert" className="py-20 text-center text-sm text-brown">
+          {error || 'Recipe not found.'}
         </div>
       </AppShell>
     )
@@ -161,9 +224,10 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
             <Button
               variant="outline"
               size="icon-sm"
-              onClick={() => setSaved(!saved)}
+              onClick={handleSave}
+              disabled={isSaving}
               className={`rounded-full border-sand ${saved ? 'bg-saffron text-white border-saffron' : 'bg-white text-brown'}`}
-              title="Save to My Kitchen"
+              title={saved ? 'Remove from saved recipes' : 'Save to My Kitchen'}
             >
               <Bookmark className={`w-4 h-4 ${saved ? 'fill-white' : ''}`} />
             </Button>
@@ -184,6 +248,8 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
             Link copied to clipboard! Share with family.
           </div>
         )}
+        {shareError && <p role="alert" className="text-center text-xs text-red-600">{shareError}</p>}
+        {saveError && <p role="alert" className="text-center text-xs text-red-600">{saveError}</p>}
 
         {/* Hero Image & Title Section */}
         <div className="relative rounded-3xl overflow-hidden border border-sand bg-sand/30 shadow-sm">
@@ -221,14 +287,7 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
               {/* Cook Profile Row */}
               <div className="flex items-center justify-between pt-1 border-t border-white/20 text-xs text-white/90">
                 <div className="flex items-center gap-2">
-                  <div className="relative w-7 h-7 rounded-full overflow-hidden border-2 border-saffron">
-                    <Image
-                      src={recipe.cook.avatar}
-                      alt={recipe.cook.name}
-                      fill
-                      className="object-cover"
-                    />
-                  </div>
+                  <SuvaiAvatar className="w-7 h-7 rounded-full border-2 border-saffron text-[7px]" />
                   <div>
                     <p className="font-bold leading-none">{recipe.cook.name}</p>
                     <p className="text-[10px] text-white/70">{recipe.cook.location}</p>
@@ -304,53 +363,41 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
           </div>
 
           {/* Mode 1: Original Cook Recording */}
-          <div className="p-3 rounded-2xl bg-sand/30 border border-sand/80 space-y-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-bold text-xs text-brown flex items-center gap-1">
-                  <span>🎙️ Mode 1: Original Spoken Voice</span>
-                </p>
-                <p className="text-[11px] text-brown/60">
-                  Recorded directly by {recipe.cook.name} in native {recipe.language.toUpperCase()}
-                </p>
-              </div>
-              <Button
-                size="sm"
-                onClick={handleToggleOriginal}
-                className={`h-9 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 ${
-                  isPlayingOriginal ? 'bg-brown text-white' : 'bg-saffron hover:bg-saffron-600 text-white'
-                }`}
-              >
-                {isPlayingOriginal ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-white" />}
-                <span>{isPlayingOriginal ? 'Pause' : 'Play Original'}</span>
-              </Button>
-            </div>
-
-            {isPlayingOriginal && (
-              <div className="pt-2 space-y-1.5 animate-fade-in">
-                <div className="flex items-center gap-1 h-6 px-2 bg-saffron/10 rounded-lg">
-                  <div className="flex items-center gap-1 flex-1">
-                    {[40, 70, 30, 90, 60, 100, 50, 80, 45, 65, 95, 35, 75, 85].map((h, i) => (
-                      <span
-                        key={i}
-                        className="w-1 bg-saffron rounded-full animate-pulse"
-                        style={{
-                          height: `${h}%`,
-                          animationDelay: `${i * 0.1}s`,
-                        }}
-                      />
-                    ))}
-                  </div>
-                  <span className="text-[10px] font-mono text-saffron-800 font-semibold">
-                    {recipe.originalAudioDuration || '02:30'}
-                  </span>
+          {recipe.audioSampleUrl ? (
+            <div className="p-3 rounded-2xl bg-sand/30 border border-sand/80 space-y-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="font-bold text-xs text-brown">Original voice recording</p>
+                  <p className="text-[11px] text-brown/60">
+                    Recorded by {recipe.cook.name} in {recipe.language.toUpperCase()}
+                  </p>
                 </div>
-                <p className="text-[10px] text-saffron-900 font-medium">
-                  Playing authentic field audio recorded by {recipe.cook.name}.
-                </p>
+                <Button
+                  size="sm"
+                  onClick={() => void handleToggleOriginal()}
+                  className={`h-9 px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 ${
+                    isPlayingOriginal ? 'bg-brown text-white' : 'bg-saffron hover:bg-saffron-600 text-white'
+                  }`}
+                >
+                  {isPlayingOriginal ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-white" />}
+                  <span>{isPlayingOriginal ? 'Pause recording' : 'Play original'}</span>
+                </Button>
               </div>
-            )}
-          </div>
+              <audio
+                ref={audioRef}
+                src={recipe.audioSampleUrl}
+                controls
+                className="w-full"
+                onPlay={() => setIsPlayingOriginal(true)}
+                onPause={() => setIsPlayingOriginal(false)}
+                onEnded={() => setIsPlayingOriginal(false)}
+              />
+            </div>
+          ) : (
+            <p className="rounded-2xl bg-sand/30 p-3 text-xs text-brown/60">
+              This recipe has no original recording. Browser-generated speech is available below.
+            </p>
+          )}
 
           {/* Mode 2: Browser-Generated Speech (TTS) */}
           <div className="p-3 rounded-2xl bg-teal/5 border border-teal/20 space-y-2">
@@ -516,14 +563,7 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
               <div key={rev.id} className="p-3 rounded-2xl bg-sand/20 border border-sand/50 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <div className="relative w-6 h-6 rounded-full overflow-hidden border border-sand">
-                      <Image
-                        src={rev.avatar}
-                        alt={rev.author}
-                        fill
-                        className="object-cover"
-                      />
-                    </div>
+                    <SuvaiAvatar className="w-6 h-6 rounded-full border border-sand text-[6px]" />
                     <span className="text-xs font-bold text-brown">{rev.author}</span>
                   </div>
                   <div className="flex items-center gap-1 text-saffron text-xs font-bold">

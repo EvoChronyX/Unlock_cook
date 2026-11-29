@@ -27,11 +27,21 @@ export function Header({ title, showBack: _showBack, actions }: HeaderProps) {
   const { user, isLoggedIn, isCook, becomeChef, logout } = useAuth()
   const [userDialogOpen, setUserDialogOpen] = useState(false)
   const [confirmChefOpen, setConfirmChefOpen] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [isUpdatingRole, setIsUpdatingRole] = useState(false)
 
-  const handleConfirmChef = () => {
-    becomeChef()
-    setConfirmChefOpen(false)
-    setUserDialogOpen(false)
+  const handleConfirmChef = async () => {
+    setActionError('')
+    setIsUpdatingRole(true)
+    try {
+      await becomeChef()
+      setConfirmChefOpen(false)
+      setUserDialogOpen(false)
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not enable Chef Mode.')
+    } finally {
+      setIsUpdatingRole(false)
+    }
   }
 
   return (
@@ -86,8 +96,7 @@ export function Header({ title, showBack: _showBack, actions }: HeaderProps) {
 
                 <Button
                   variant="ghost"
-                  size="icon"
-                  aria-label="User account"
+                  aria-label={isLoggedIn ? `User account for ${user?.name}` : 'User account'}
                   onClick={() => {
                     if (!isLoggedIn) {
                       router.push('/login')
@@ -95,9 +104,14 @@ export function Header({ title, showBack: _showBack, actions }: HeaderProps) {
                       setUserDialogOpen(true)
                     }
                   }}
-                  className="rounded-full h-9 w-9 border border-gray-200 bg-[#F7F7F7] hover:bg-gray-200 text-[#005B9A]"
+                  className="h-9 rounded-full border border-gray-200 bg-[#F7F7F7] px-2.5 text-[#005B9A] hover:bg-gray-200 flex items-center gap-1.5"
                 >
                   <User className="h-4 w-4" />
+                  {isLoggedIn && (
+                    <span className="max-w-[112px] truncate text-xs font-semibold">
+                      {user?.name}
+                    </span>
+                  )}
                 </Button>
               </>
             )}
@@ -132,6 +146,12 @@ export function Header({ title, showBack: _showBack, actions }: HeaderProps) {
               )}
             </div>
 
+            {actionError && (
+              <p role="alert" className="text-xs font-semibold text-red-600">
+                {actionError}
+              </p>
+            )}
+
             {!isCook && (
               <Button
                 onClick={() => setConfirmChefOpen(true)}
@@ -155,9 +175,12 @@ export function Header({ title, showBack: _showBack, actions }: HeaderProps) {
             <Button
               variant="outline"
               onClick={() => {
-                logout()
-                setUserDialogOpen(false)
-                router.push('/')
+                void logout().then(() => {
+                  setUserDialogOpen(false)
+                  router.push('/')
+                }).catch((error) => {
+                  setActionError(error instanceof Error ? error.message : 'Could not sign out.')
+                })
               }}
               className="w-full rounded-xl border-gray-200 text-red-600 hover:bg-red-50 text-xs font-semibold flex items-center justify-center gap-1.5"
             >
@@ -188,6 +211,12 @@ export function Header({ title, showBack: _showBack, actions }: HeaderProps) {
             <span>Share family recipes simply by speaking in Tamil, English, or Hindi.</span>
           </div>
 
+          {actionError && (
+            <p role="alert" className="text-xs font-semibold text-red-600">
+              {actionError}
+            </p>
+          )}
+
           <DialogFooter className="grid grid-cols-2 gap-2 pt-2">
             <Button
               variant="outline"
@@ -197,11 +226,12 @@ export function Header({ title, showBack: _showBack, actions }: HeaderProps) {
               Cancel
             </Button>
             <Button
+              disabled={isUpdatingRole}
               onClick={handleConfirmChef}
               className="rounded-xl bg-[#FFA400] hover:bg-[#E08F00] text-white font-bold text-xs h-10 flex items-center justify-center gap-1.5"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>Yes, Become Chef</span>
+              <span>{isUpdatingRole ? 'Updating…' : 'Yes, Become Chef'}</span>
             </Button>
           </DialogFooter>
         </DialogContent>

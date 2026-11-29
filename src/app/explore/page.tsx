@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import { AppShell } from '@/components/layout/AppShell'
-import { SEED_RECIPES, RECIPE_CATEGORIES, RecipeCategory, SUPPORTED_LANGUAGES, LanguageCode } from '@/lib/constants'
+import { RECIPE_CATEGORIES, RecipeCategory, SUPPORTED_LANGUAGES, LanguageCode } from '@/lib/constants'
+import { useRecipes } from '@/hooks/use-recipes'
 import { RecipeCard } from '@/components/recipe/RecipeCard'
 import { Search, Mic, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
@@ -16,22 +17,12 @@ export default function ExplorePage() {
   const [selectedCategory, setSelectedCategory] = useState<RecipeCategory>('All')
   const [isVoiceSearching, setIsVoiceSearching] = useState(false)
 
-  // Filter logic
-  const filteredRecipes = useMemo(() => {
-    return SEED_RECIPES.filter((r) => {
-      const matchLang = selectedLanguage === 'all' || r.language === selectedLanguage
-      const matchCat = selectedCategory === 'All' || r.category === selectedCategory
-      const query = searchQuery.toLowerCase().trim()
-      const matchQuery =
-        !query ||
-        r.title.toLowerCase().includes(query) ||
-        (r.titleOriginal && r.titleOriginal.toLowerCase().includes(query)) ||
-        r.description.toLowerCase().includes(query) ||
-        r.ingredients.some((i) => i.name.toLowerCase().includes(query)) ||
-        r.cook.name.toLowerCase().includes(query)
-      return matchLang && matchCat && matchQuery
-    })
-  }, [searchQuery, selectedLanguage, selectedCategory])
+  const { recipes: filteredRecipes, isLoading, error } = useRecipes({
+    search: searchQuery.trim(),
+    language: selectedLanguage,
+    category: selectedCategory,
+    limit: 100,
+  })
 
   const triggerVoiceSearch = () => {
     if (typeof window === 'undefined') return
@@ -61,6 +52,11 @@ export default function ExplorePage() {
   return (
     <AppShell headerTitle="Explore Recipes">
       <div className="space-y-5 pt-2 pb-12 max-w-lg mx-auto">
+        {error && (
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+            {error}
+          </p>
+        )}
         {/* Search Bar with Voice Input */}
         <div className="relative flex items-center">
           <Search className="absolute left-3.5 w-4 h-4 text-brown/40 pointer-events-none" />
@@ -150,12 +146,18 @@ export default function ExplorePage() {
           )}
         </div>
 
-        {filteredRecipes.length === 0 ? (
+        {isLoading ? (
+          <p className="rounded-2xl bg-white p-8 text-center text-sm text-brown/60">Loading recipes...</p>
+        ) : filteredRecipes.length === 0 ? (
           <div className="text-center py-16 bg-white rounded-3xl border border-sand p-6 space-y-3">
             <div className="text-5xl">🍲</div>
             <h3 className="font-bold text-base text-brown">No recipes found</h3>
             <p className="text-xs text-brown/60 max-w-xs mx-auto">
-              We couldn&apos;t find any recipes matching &ldquo;{searchQuery}&rdquo;. Try another dish or share your own!
+              {error
+                ? 'Published recipes could not be loaded.'
+                : searchQuery
+                ? `We couldn't find recipes matching "${searchQuery}".`
+                : 'No recipes have been published yet. Be the first to share one.'}
             </p>
             <Link href="/share">
               <Button className="bg-saffron hover:bg-saffron-600 text-white font-bold text-xs rounded-xl h-10 px-4 mt-2">

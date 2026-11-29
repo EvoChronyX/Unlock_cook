@@ -5,6 +5,7 @@ import Image from 'next/image'
 import { Clock, Flame, Star, ArrowRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { SuvaiAvatar } from '@/components/ui/SuvaiAvatar'
 import { RecipeData } from '@/lib/constants'
 
 interface RecipeCardProps {
@@ -50,14 +51,7 @@ export function RecipeCard({ recipe }: RecipeCardProps) {
           {/* Cook info */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className="relative w-6 h-6 rounded-full overflow-hidden border border-gray-200">
-                <Image
-                  src={recipe.cook.avatar}
-                  alt={recipe.cook.name}
-                  fill
-                  className="object-cover"
-                />
-              </div>
+              <SuvaiAvatar className="w-6 h-6 rounded-full border border-gray-200 text-[6px]" />
               <span className="text-xs font-medium text-[#2D2A26]">{recipe.cook.name}</span>
             </div>
             <span className="text-[11px] text-gray-500">{recipe.cook.location.split(',')[0]}</span>

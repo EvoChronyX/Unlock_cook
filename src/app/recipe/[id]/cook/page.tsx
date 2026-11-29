@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useEffect, use } from 'react'
+import { useState, useEffect, use, useCallback, useRef } from 'react'
 import Link from 'next/link'
-import Image from 'next/image'
-import { SEED_RECIPES, RecipeData } from '@/lib/constants'
+import { useRouter } from 'next/navigation'
+import { useRecipe } from '@/hooks/use-recipes'
 import {
   ArrowLeft,
   Volume2,
@@ -28,10 +28,26 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Badge } from '@/components/ui/badge'
 
+interface BrowserRecognitionEvent {
+  results: ArrayLike<ArrayLike<{ transcript: string }>>
+}
+
+interface BrowserRecognition {
+  lang: string
+  onresult: ((event: BrowserRecognitionEvent) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start: () => void
+}
+
+type BrowserRecognitionConstructor = new () => BrowserRecognition
+
 export default function CookingModePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const [recipe, setRecipe] = useState<RecipeData | null>(null)
+  const router = useRouter()
+  const { recipe, isLoading, error: recipeError } = useRecipe(id)
   const [currentStepIndex, setCurrentStepIndex] = useState(0)
+  const previousStepIndexRef = useRef(currentStepIndex)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [isVoiceListening, setIsVoiceListening] = useState(false)
   const [voiceCommandFeedback, setVoiceCommandFeedback] = useState<string | null>(null)
@@ -48,28 +64,26 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
     }
   ])
   const [isAnswering, setIsAnswering] = useState(false)
+  const [assistantError, setAssistantError] = useState('')
 
   // Review submission state for completion
   const [completionRating, setCompletionRating] = useState(5)
   const [spokenReviewText, setSpokenReviewText] = useState('')
   const [isRecordingReview, setIsRecordingReview] = useState(false)
   const [reviewSubmitted, setReviewSubmitted] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false)
 
   useEffect(() => {
-    const found = SEED_RECIPES.find((r) => r.id === id)
-    if (found) {
-      setRecipe(found)
-    } else {
-      try {
-        const stored = localStorage.getItem('suvai_custom_recipes')
-        if (stored) {
-          const list = JSON.parse(stored)
-          const custom = list.find((r: RecipeData) => r.id === id)
-          if (custom) setRecipe(custom)
-        }
-      } catch (e) {
-        console.error(e)
+    try {
+      const saved = sessionStorage.getItem(`suvai_pending_review:${id}`)
+      if (saved) {
+        const draft = JSON.parse(saved) as { rating?: number; text?: string }
+        if (draft.rating) setCompletionRating(draft.rating)
+        if (draft.text) setSpokenReviewText(draft.text)
       }
+    } catch (storageError) {
+      console.error('Could not restore pending review:', storageError)
     }
   }, [id])
 
@@ -78,7 +92,7 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
   const progressPercent = steps.length > 0 ? ((currentStepIndex + 1) / steps.length) * 100 : 0
 
   // Speak step using Web Speech API
-  const speakCurrentStep = () => {
+  const speakCurrentStep = useCallback(() => {
     if (!currentStep || typeof window === 'undefined' || !('speechSynthesis' in window)) return
 
     window.speechSynthesis.cancel()
@@ -101,7 +115,7 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
 
     window.speechSynthesis.speak(utterance)
     setIsSpeaking(true)
-  }
+  }, [currentStep, recipe?.language])
 
   const stopSpeaking = () => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -112,10 +126,12 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
 
   // Auto-speak when step changes if user has speech enabled
   useEffect(() => {
-    if (recipe && currentStep && isSpeaking) {
+    const stepChanged = previousStepIndexRef.current !== currentStepIndex
+    previousStepIndexRef.current = currentStepIndex
+    if (stepChanged && recipe && currentStep && isSpeaking) {
       speakCurrentStep()
     }
-  }, [currentStepIndex])
+  }, [currentStepIndex, currentStep, isSpeaking, recipe, speakCurrentStep])
 
   // Cleanup speech on unmount
   useEffect(() => {
@@ -199,69 +215,135 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
   }
 
   // Handle Asking Cooking Assistant
-  const handleAskAssistant = () => {
+  const handleAskAssistant = async () => {
     if (!question.trim() || !recipe) return
 
     const userQ = question
     setQuestion('')
     setChatHistory(prev => [...prev, { sender: 'user', text: userQ }])
+    setAssistantError('')
     setIsAnswering(true)
 
-    setTimeout(() => {
-      // Smart grounded answer generator (strictly distinguishes recipe facts vs general advice)
-      let answerText = ''
-      let isExplicitlyInRecipe = false
-
-      const lowerQ = userQ.toLowerCase()
-      if (lowerQ.includes('salt') || lowerQ.includes('உப்பு') || lowerQ.includes('नमक')) {
-        answerText = `In ${recipe.title}, salt is added along with tamarind and turmeric in Step 1. General advice: If it feels too salty, you can add a boiled peeled potato or extra warm water to balance.`
-        isExplicitlyInRecipe = true
-      } else if (lowerQ.includes('spicy') || lowerQ.includes('chilli') || lowerQ.includes('pepper') || lowerQ.includes('காரம்')) {
-        answerText = `The cook uses ${recipe.ingredients.find(i => i.name.toLowerCase().includes('pepper') || i.name.toLowerCase().includes('chilli'))?.name || 'fresh spices'}. General advice: To tone down the spice, add a teaspoon of ghee or a splash of milk.`
-        isExplicitlyInRecipe = true
-      } else if (lowerQ.includes('substitute') || lowerQ.includes('replace') || lowerQ.includes('மாற்று')) {
-        answerText = `The cook did not specify substitutes in the spoken recording. General cooking advice: For tamarind, you can substitute 1.5 tbsp lemon juice; for sesame oil, peanut oil or ghee works well.`
-        isExplicitlyInRecipe = false
-      } else {
-        answerText = `Regarding "${userQ}": In Step ${currentStep.stepNumber}, the cook emphasized: "${currentStep.instruction}". Note: The cook did not mention additional modifications. General tip: Keep flame on medium-low to avoid burning.`
-        isExplicitlyInRecipe = true
+    try {
+      const response = await fetch('/api/assistant/question', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipeId: recipe.id,
+          question: userQ,
+          currentStep: currentStep?.stepNumber,
+        }),
+      })
+      const result = await response.json() as { answer?: string; error?: string }
+      if (!response.ok || !result.answer) {
+        throw new Error(result.error || 'The assistant could not answer right now.')
       }
-
-      setChatHistory(prev => [
-        ...prev,
-        {
-          sender: 'assistant',
-          text: answerText,
-          source: isExplicitlyInRecipe ? 'Recipe Facts' : 'General Cooking Advice'
-        }
-      ])
+      setChatHistory(prev => [...prev, { sender: 'assistant', text: result.answer || '', source: 'AI cooking assistant' }])
+    } catch (requestError) {
+      setAssistantError(requestError instanceof Error ? requestError.message : 'The assistant could not answer right now.')
+    } finally {
       setIsAnswering(false)
-    }, 800)
-  }
-
-  // Spoken review simulator
-  const toggleReviewRecording = () => {
-    if (isRecordingReview) {
-      setIsRecordingReview(false)
-      setSpokenReviewText("I cooked this today! Came out wonderfully flavorful, the whole family loved the authentic aroma. Five stars!")
-    } else {
-      setIsRecordingReview(true)
-      setSpokenReviewText('')
-      setTimeout(() => {
-        setIsRecordingReview(false)
-        setSpokenReviewText("I cooked this today! Came out wonderfully flavorful, the whole family loved the authentic aroma. Five stars!")
-      }, 3000)
     }
   }
 
-  const handleSubmitReview = () => {
-    setReviewSubmitted(true)
+  const toggleReviewRecording = () => {
+    if (isRecordingReview) return
+    const speechWindow = window as Window & {
+      SpeechRecognition?: BrowserRecognitionConstructor
+      webkitSpeechRecognition?: BrowserRecognitionConstructor
+    }
+    const Recognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition
+    if (!Recognition) {
+      setReviewError('Speech recognition is not supported. Type your review below instead.')
+      return
+    }
+
+    try {
+      const recognition = new Recognition()
+      recognition.lang = recipe?.language === 'ta' ? 'ta-IN' : recipe?.language === 'hi' ? 'hi-IN' : 'en-IN'
+      recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript
+        setSpokenReviewText(transcript)
+        setIsRecordingReview(false)
+        setReviewError('')
+        void fetch('/api/recipes/reviews/extract', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transcript, language: recipe?.language || 'en' }),
+        }).then(async (response) => {
+          const result = await response.json() as {
+            rating?: number
+            rating_was_spoken?: boolean
+            review_text?: string
+            error?: string
+          }
+          if (!response.ok) throw new Error(result.error || 'Could not structure the spoken review.')
+          if (result.rating) setCompletionRating(result.rating)
+          if (result.review_text) setSpokenReviewText(result.review_text)
+          if (result.rating_was_spoken === false) {
+            setReviewError('No rating was clearly spoken. Confirm or change the selected stars.')
+          }
+        }).catch((extractError: unknown) => {
+          setReviewError(extractError instanceof Error ? extractError.message : 'Could not structure the spoken review. You can edit it manually.')
+        })
+      }
+      recognition.onerror = () => {
+        setIsRecordingReview(false)
+        setReviewError('Could not recognize speech. You can type your review below.')
+      }
+      recognition.onend = () => setIsRecordingReview(false)
+      setIsRecordingReview(true)
+      recognition.start()
+    } catch (recordingError) {
+      setIsRecordingReview(false)
+      setReviewError(recordingError instanceof Error ? recordingError.message : 'Could not start speech recognition.')
+    }
   }
 
-  if (!recipe) {
+  const handleSubmitReview = async () => {
+    if (!recipe || !spokenReviewText.trim()) return
+    setReviewError('')
+    setIsSubmittingReview(true)
+    try {
+      const response = await fetch(`/api/recipes/${recipe.id}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rating: completionRating,
+          review_text: spokenReviewText.trim(),
+          language: recipe.language,
+        }),
+      })
+      const result = await response.json() as { error?: string }
+      if (response.status === 401) {
+        sessionStorage.setItem(`suvai_pending_review:${recipe.id}`, JSON.stringify({
+          rating: completionRating,
+          text: spokenReviewText,
+        }))
+        router.push(`/login?redirect=${encodeURIComponent(`/recipe/${recipe.id}/cook`)}`)
+        return
+      }
+      if (!response.ok) throw new Error(result.error || 'Review could not be saved.')
+      sessionStorage.removeItem(`suvai_pending_review:${recipe.id}`)
+      setReviewSubmitted(true)
+    } catch (submitError) {
+      setReviewError(submitError instanceof Error ? submitError.message : 'Review could not be saved.')
+    } finally {
+      setIsSubmittingReview(false)
+    }
+  }
+
+  if (isLoading) {
     return (
       <div className="min-h-screen bg-brown-900 text-cream flex items-center justify-center p-6">
         <p className="font-semibold text-lg">Loading Hands-Free Cooking Mode...</p>
+      </div>
+    )
+  }
+  if (!recipe) {
+    return (
+      <div role="alert" className="min-h-screen bg-brown-900 text-cream flex items-center justify-center p-6 text-center">
+        {recipeError || 'Recipe not found.'}
       </div>
     )
   }
@@ -488,6 +570,11 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
                   <span>Checking recipe notes...</span>
                 </div>
               )}
+              {assistantError && (
+                <p role="alert" className="rounded-xl border border-red-300/30 bg-red-950/40 p-2 text-xs text-red-200">
+                  {assistantError}
+                </p>
+              )}
             </div>
 
             {/* Quick Suggestions */}
@@ -519,12 +606,12 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
                 placeholder="Ask your doubt in English, Tamil, or Hindi..."
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAskAssistant()}
+                onKeyDown={(e) => e.key === 'Enter' && void handleAskAssistant()}
                 className="flex-1 bg-white/10 border border-white/20 rounded-xl px-3 py-2 text-xs text-white placeholder:text-white/40 focus:outline-none focus:ring-1 focus:ring-saffron"
               />
               <Button
                 size="sm"
-                onClick={handleAskAssistant}
+                onClick={() => void handleAskAssistant()}
                 className="h-9 px-3 bg-saffron hover:bg-saffron-600 rounded-xl"
               >
                 <Send className="w-4 h-4" />
@@ -594,19 +681,22 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
                     <span>{isRecordingReview ? 'Recording... Say your review' : 'Speak Your Review ("4 stars, delicious!")'}</span>
                   </Button>
 
-                  {spokenReviewText && (
-                    <div className="p-2.5 rounded-xl bg-black/40 border border-white/10 text-xs italic text-sand">
-                      &ldquo;{spokenReviewText}&rdquo;
-                    </div>
-                  )}
+                  <textarea
+                    value={spokenReviewText}
+                    onChange={(event) => setSpokenReviewText(event.target.value)}
+                    placeholder="Type or correct your review..."
+                    rows={3}
+                    className="w-full rounded-xl border border-white/15 bg-black/40 p-2.5 text-xs text-white placeholder:text-white/40"
+                  />
                 </div>
 
+                {reviewError && <p role="alert" className="text-xs text-red-300">{reviewError}</p>}
                 <Button
-                  onClick={handleSubmitReview}
-                  disabled={!spokenReviewText && completionRating === 0}
+                  onClick={() => void handleSubmitReview()}
+                  disabled={!spokenReviewText.trim() || isSubmittingReview}
                   className="w-full bg-teal hover:bg-teal-600 text-white text-xs font-bold h-10 rounded-xl"
                 >
-                  Submit Review to Community
+                  {isSubmittingReview ? 'Saving review...' : 'Confirm and Submit Review'}
                 </Button>
               </div>
             ) : (

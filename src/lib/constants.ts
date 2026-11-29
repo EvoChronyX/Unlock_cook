@@ -43,6 +43,7 @@ export interface ReviewItem {
   date: string
   text: string
   isSpoken: boolean
+  language?: 'en' | 'hi' | 'ta'
 }
 
 export interface RecipeData {
@@ -71,6 +72,7 @@ export interface RecipeData {
   image: string
   originalAudioDuration?: string
   audioSampleUrl?: string
+  originalTranscript?: string
   ingredients: IngredientItem[]
   steps: StepItem[]
   tips: string[]

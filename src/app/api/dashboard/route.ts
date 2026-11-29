@@ -1,61 +1,65 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { prisma } from '@/lib/db'
-import { getSessionUser } from '@/lib/auth'
-import { SEED_RECIPES } from '@/lib/constants'
+import { NextResponse } from 'next/server'
+import { AuthenticationError, getSessionUser } from '@/lib/auth'
+import { createClient } from '@/lib/supabase/server'
+import { RECIPE_SELECT } from '@/lib/recipe-query'
+import { toRecipeData, type RecipeRow } from '@/lib/recipe-mapper'
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    const user = await getSessionUser(request)
-
-    try {
-      const myRecipes = await prisma.recipe.findMany({
-        where: { profileId: user.id },
-        include: {
-          reviews: { take: 5, orderBy: { createdAt: 'desc' } },
-        },
-        orderBy: { createdAt: 'desc' },
-      })
-
-      if (myRecipes && myRecipes.length > 0) {
-        const totalViews = myRecipes.reduce((sum, r) => sum + r.viewCount, 0)
-        const totalCooked = myRecipes.reduce((sum, r) => sum + r.cookedCount, 0)
-        const totalShares = myRecipes.reduce((sum, r) => sum + r.shareCount, 0)
-        const totalReviews = myRecipes.reduce((sum, r) => sum + r.reviewCount, 0)
-        const ratingSum = myRecipes.reduce((sum, r) => sum + r.ratingSum, 0)
-        const avgRating = totalReviews > 0 ? (ratingSum / totalReviews).toFixed(1) : '5.0'
-
-        return NextResponse.json({
-          metrics: {
-            totalRecipes: myRecipes.length,
-            totalViews,
-            totalCooked,
-            totalShares,
-            totalReviews,
-            avgRating,
-          },
-          recipes: myRecipes,
-          user,
-        })
-      }
-    } catch (dbErr) {
-      // In-memory demo fallback
+    const user = await getSessionUser()
+    if (!user.isCook) {
+      return NextResponse.json({ error: 'Become a Chef to view the cook dashboard.' }, { status: 403 })
     }
 
-    // Demo cook metrics based on Meenakshi's profile
-    const demoRecipe = SEED_RECIPES[0]
+    const supabase = await createClient()
+    const { data, error } = await supabase
+      .from('recipes')
+      .select(RECIPE_SELECT)
+      .eq('user_id', user.id)
+      .eq('status', 'published')
+      .order('created_at', { ascending: false })
+      .returns<RecipeRow[]>()
+
+    if (error) {
+      console.error('Cook dashboard query failed:', error)
+      return NextResponse.json({ error: 'Dashboard data is temporarily unavailable.' }, { status: 503 })
+    }
+
+    const recipes = (data || []).map(toRecipeData)
+    const reviews = recipes.flatMap((recipe) =>
+      recipe.reviews.map((review) => ({
+        recipeTitle: recipe.title,
+        rating: review.rating,
+        reviewText: review.text,
+        language: review.language,
+        createdAt: review.date,
+        author: review.author,
+      }))
+    )
+    const reviewCount = reviews.length
+    const ratingSum = reviews.reduce((sum, review) => sum + review.rating, 0)
+
     return NextResponse.json({
       metrics: {
-        totalRecipes: 1,
-        totalViews: demoRecipe.viewCount,
-        totalCooked: demoRecipe.cookedCount,
-        totalShares: demoRecipe.shareCount,
-        totalReviews: demoRecipe.reviewCount,
-        avgRating: demoRecipe.rating.toFixed(1),
+        totalRecipes: recipes.length,
+        totalViews: recipes.reduce((sum, recipe) => sum + recipe.viewCount, 0),
+        totalShares: recipes.reduce((sum, recipe) => sum + recipe.shareCount, 0),
+        totalCooked: recipes.reduce((sum, recipe) => sum + recipe.cookedCount, 0),
+        totalReviews: reviewCount,
+        avgRating: reviewCount ? Number((ratingSum / reviewCount).toFixed(1)) : null,
       },
-      recipes: [demoRecipe],
-      user,
+      recipes,
+      reviews,
+      user: { id: user.id, name: user.name },
     })
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to fetch dashboard metrics' }, { status: 500 })
+    if (error instanceof AuthenticationError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
+    if (error instanceof Error && error.message.includes('not configured')) {
+      return NextResponse.json({ error: 'Dashboard needs Supabase configuration.' }, { status: 503 })
+    }
+    console.error('Cook dashboard request failed:', error)
+    return NextResponse.json({ error: 'Dashboard data is temporarily unavailable.' }, { status: 500 })
   }
 }

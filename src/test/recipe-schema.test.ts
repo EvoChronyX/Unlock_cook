@@ -2,60 +2,52 @@ import { describe, it, expect } from 'vitest'
 import { StructuredRecipeSchema } from '@/lib/recipe-ai'
 
 describe('Structured Recipe Zod Schema', () => {
-  it('validates a complete structured recipe object', () => {
-    const sample = {
-      title: 'Authentic Poondu Rasam',
-      titleOriginal: 'பூண்டு ரசம்',
-      description: 'Village garlic rasam',
-      category: 'Traditional',
-      prepTime: 10,
-      cookTime: 15,
-      servings: 4,
-      ingredients: [
-        { name: 'Country Tomatoes', quantity: '3', unit: 'pieces' },
-        { name: 'Garlic cloves', quantity: '10', unit: 'cloves' },
-      ],
-      steps: [
-        { stepNumber: 1, instruction: 'Mash tomatoes in tamarind water.' },
-        { stepNumber: 2, instruction: 'Splutter mustard and garlic.' },
-      ],
-      tips: ['Do not boil rasam hard.'],
-      ambiguities: [],
-    }
+  const validRecipe = {
+    title: 'Authentic Poondu Rasam',
+    description: 'Village garlic rasam',
+    language: 'ta',
+    ingredients: [
+      { name: 'Tomatoes', quantity: '3', unit: 'pieces', note: null },
+      { name: 'Garlic', quantity: null, unit: null, note: null },
+    ],
+    steps: [
+      { step_number: 1, instruction: 'Mash the tomatoes.' },
+      { step_number: 2, instruction: 'Add garlic.' },
+    ],
+    clarifications: [],
+    needs_clarification: false,
+  }
 
-    const validated = StructuredRecipeSchema.safeParse(sample)
-    expect(validated.success).toBe(true)
-    if (validated.success) {
-      expect(validated.data.title).toBe('Authentic Poondu Rasam')
-      expect(validated.data.ingredients.length).toBe(2)
-      expect(validated.data.steps.length).toBe(2)
+  it('accepts a complete transcript-derived recipe', () => {
+    expect(StructuredRecipeSchema.safeParse(validRecipe).success).toBe(true)
+  })
+
+  it('rejects invented or missing required structure instead of supplying defaults', () => {
+    const invalid = { ...validRecipe, title: '', ingredients: [] }
+    expect(StructuredRecipeSchema.safeParse(invalid).success).toBe(false)
+  })
+
+  it('accepts a complete recipe when the AI omits optional clarification metadata', () => {
+    const response = { ...validRecipe }
+    delete (response as Partial<typeof validRecipe>).needs_clarification
+    delete (response as Partial<typeof validRecipe>).clarifications
+
+    const parsed = StructuredRecipeSchema.safeParse(response)
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data.clarifications).toEqual([])
+      expect(parsed.data.needs_clarification).toBe(false)
     }
   })
 
-  it('fails validation when title is missing or empty', () => {
-    const invalid = {
-      title: '',
-      ingredients: [{ name: 'Salt', quantity: '1' }],
-      steps: [{ stepNumber: 1, instruction: 'Cook it.' }],
+  it('derives clarification state from the questions the AI returns', () => {
+    const response = {
+      ...validRecipe,
+      clarifications: ['How much salt should be added?'],
+      needs_clarification: false,
     }
 
-    const validated = StructuredRecipeSchema.safeParse(invalid)
-    expect(validated.success).toBe(false)
-  })
-
-  it('applies default category and fallback numbers', () => {
-    const minimal = {
-      title: 'Simple Lemon Rice',
-      ingredients: [{ name: 'Rice', quantity: '1' }],
-      steps: [{ stepNumber: 1, instruction: 'Mix lemon and rice.' }],
-    }
-
-    const validated = StructuredRecipeSchema.safeParse(minimal)
-    expect(validated.success).toBe(true)
-    if (validated.success) {
-      expect(validated.data.category).toBe('Traditional')
-      expect(validated.data.prepTime).toBe(15)
-      expect(validated.data.cookTime).toBe(20)
-    }
+    const parsed = StructuredRecipeSchema.parse(response)
+    expect(parsed.needs_clarification).toBe(true)
   })
 })

@@ -1,10 +1,11 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { AppShell } from '@/components/layout/AppShell'
-import { SEED_RECIPES, SUPPORTED_LANGUAGES, LanguageCode, RecipeData } from '@/lib/constants'
+import { SUPPORTED_LANGUAGES, LanguageCode } from '@/lib/constants'
+import { useRecipes } from '@/hooks/use-recipes'
 import { Award, Flame, ChefHat, Star, Clock, ArrowRight, Trophy } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 
@@ -14,25 +15,20 @@ export default function RankingsPage() {
   const [activeTab, setActiveTab] = useState<RankingTab>('top_rated')
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageCode>('all')
 
-  const rankedRecipes = useMemo(() => {
-    let list = [...SEED_RECIPES]
-
-    if (selectedLanguage !== 'all') {
-      list = list.filter((r) => r.language === selectedLanguage)
-    }
-
-    if (activeTab === 'top_rated') {
-      return list.sort((a, b) => b.bayesianRating - a.bayesianRating)
-    } else if (activeTab === 'most_cooked') {
-      return list.sort((a, b) => b.cookedCount - a.cookedCount)
-    } else {
-      return list.sort((a, b) => b.trendScore - a.trendScore)
-    }
-  }, [activeTab, selectedLanguage])
+  const { recipes: rankedRecipes, isLoading, error } = useRecipes({
+    sort: activeTab,
+    language: selectedLanguage,
+    limit: 100,
+  })
 
   return (
     <AppShell headerTitle="Top Recipes Leaderboard">
       <div className="space-y-6 pt-2 pb-12 max-w-lg mx-auto">
+        {error && (
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+            {error}
+          </p>
+        )}
         {/* Header Hero */}
         <div className="p-5 rounded-3xl bg-gradient-to-br from-sand/80 to-cream border border-sand space-y-2">
           <div className="flex items-center gap-2 text-saffron">
@@ -102,7 +98,13 @@ export default function RankingsPage() {
         </div>
 
         {/* Ranked List */}
-        <div className="space-y-3">
+        {isLoading ? (
+          <p className="rounded-2xl bg-white p-8 text-center text-sm text-brown/60">Loading rankings...</p>
+        ) : rankedRecipes.length === 0 ? (
+          <p className="rounded-2xl bg-white p-8 text-center text-sm text-brown/60">
+            {error || 'Recipes will appear here after cooks publish them.'}
+          </p>
+        ) : <div className="space-y-3">
           {rankedRecipes.map((recipe, index) => {
             const rank = index + 1
             const medal =
@@ -167,7 +169,7 @@ export default function RankingsPage() {
               </Link>
             )
           })}
-        </div>
+        </div>}
       </div>
     </AppShell>
   )
