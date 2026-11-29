@@ -7,6 +7,7 @@ Suvai is a voice-first recipe sharing app built with Next.js 15. The interface a
 - Users can sign in with Google OAuth or an email/password account.
 - New accounts start as regular users. A signed-in user can confirm **Become Chef** to unlock recipe publishing.
 - Chefs can enter a recipe through the guided voice/text workflow, review an AI-structured draft, and publish it.
+- Chefs can optionally record original audio for each ingredient; recipe pages also offer browser-generated speech.
 - Published recipes, reviews, saved recipes, cooking sessions, and activity metrics use Supabase.
 - Recipe structuring, recorded-audio transcription, spoken review extraction, and cooking Q&A use Groq on the server.
 
@@ -14,11 +15,20 @@ Suvai is a voice-first recipe sharing app built with Next.js 15. The interface a
 
 1. Create a Supabase project. Supabase hosts the database, but the app does not create tables automatically.
 2. In the project dashboard, open **SQL Editor → New query**. Copy the full contents of [`supabase/migrations/20261129000000_initial_schema.sql`](supabase/migrations/20261129000000_initial_schema.sql) into the editor and click **Run**. This creates the tables and policies. It also creates profiles for existing Google/email users and automatically creates one for each new account.
-3. In **Authentication → URL Configuration**, set the local site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` as a redirect URL. Add your deployed URL before deployment.
-4. Enable Google under **Authentication → Providers** if you want Google sign-in. For immediate email/password signup without confirmation emails, disable **Confirm email** for the Email provider. With confirmation enabled, Supabase will not return an active session immediately after signup.
-5. Copy the project URL and publishable key from **Project Settings → API**.
+3. If the initial schema was already applied, apply [`supabase/migrations/20261129230000_recipe_category_others.sql`](supabase/migrations/20261129230000_recipe_category_others.sql) in the SQL Editor. For a new database, run this migration after the initial schema as well. It makes `Others` the category default, normalizes blank categories, and keeps arbitrary non-empty category labels valid.
+4. Apply [`supabase/migrations/20261129231000_separate_reviews_and_cooking_completions.sql`](supabase/migrations/20261129231000_separate_reviews_and_cooking_completions.sql) after the initial schema. It keeps review submission separate from cooking-completion tracking.
+5. Apply [`supabase/migrations/20261129232000_ingredient_audio.sql`](supabase/migrations/20261129232000_ingredient_audio.sql) after the initial schema. It adds per-ingredient audio storage and updates the recipe publish function.
+6. In **Authentication → URL Configuration**, set the local site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` as a redirect URL. Add your deployed URL before deployment.
+7. Enable Google under **Authentication → Providers** if you want Google sign-in. For immediate email/password signup without confirmation emails, disable **Confirm email** for the Email provider. With confirmation enabled, Supabase will not return an active session immediately after signup.
+8. Copy the project URL and publishable key from **Project Settings → API**.
 
 The migration creates the profile/recipe tables, row-level security policies, role-promotion function, transactional recipe/review functions, and `recipe-audio` / `recipe-images` Storage buckets. After it succeeds, verify `profiles` and `recipes` appear in the Supabase **Table Editor**. A `PGRST205` “table not found” error means the schema has not been applied to that project (or the app is configured for a different project).
+
+## Seed demo recipes
+
+The optional [`supabase/seed.sql`](supabase/seed.sql) adds nine text-only demo recipes: three English, three Tamil, and three Hindi. It uploads no files, creates no Auth users, and leaves profile names and roles unchanged. Browser-generated speech continues to use the recipe text.
+
+Before running it, create or identify three distinct Supabase Auth users. In **SQL Editor**, run `select id, display_name, preferred_language from public.profiles;`, then replace the three UUID placeholders near the top of `seed.sql` with the corresponding `profiles.id` values. Run the file in the SQL Editor after applying the schema migrations. The script is safe to rerun: it updates its stable recipe IDs and replaces their ingredients and steps.
 
 ## Run locally
 
