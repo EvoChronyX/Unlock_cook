@@ -1,17 +1,16 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { AppShell } from '@/components/layout/AppShell'
 import {
-  SEED_RECIPES,
   RECIPE_CATEGORIES,
   RecipeCategory,
   SUPPORTED_LANGUAGES,
   LanguageCode,
-  RecipeData,
 } from '@/lib/constants'
+import { useRecipes } from '@/hooks/use-recipes'
 import { RecipeCard } from '@/components/recipe/RecipeCard'
 import { Search, Trophy, Star, Flame, ArrowRight, ChevronDown, ChevronUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -22,23 +21,8 @@ export default function HomePage() {
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageCode>('all')
   const [selectedCategory, setSelectedCategory] = useState<RecipeCategory>('All')
   const [searchQuery, setSearchQuery] = useState('')
-  const [customRecipes, setCustomRecipes] = useState<RecipeData[]>([])
   const [showTopNotchTable, setShowTopNotchTable] = useState(true)
-
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem('suvai_custom_recipes')
-      if (stored) {
-        setCustomRecipes(JSON.parse(stored))
-      }
-    } catch (e) {
-      console.error(e)
-    }
-  }, [])
-
-  const allRecipes = useMemo(() => {
-    return [...customRecipes, ...SEED_RECIPES]
-  }, [customRecipes])
+  const { recipes: allRecipes, isLoading, error } = useRecipes({ limit: 100 })
 
   // Filter recipes based on language, category, and search query
   const filteredRecipes = useMemo(() => {
@@ -67,6 +51,11 @@ export default function HomePage() {
   return (
     <AppShell>
       <div className="space-y-6 pt-3 pb-8">
+        {error && (
+          <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+            {error}
+          </div>
+        )}
         {/* Search Bar */}
         <section className="relative">
           <div className="relative flex items-center">
@@ -292,12 +281,17 @@ export default function HomePage() {
             </h2>
           </div>
 
-          {filteredRecipes.length === 0 ? (
+          {isLoading ? (
+            <p className="rounded-2xl bg-white p-8 text-center text-sm text-gray-500">Loading recipes...</p>
+          ) : filteredRecipes.length === 0 ? (
             <div className="text-center py-12 bg-white rounded-3xl border border-gray-200 p-6 space-y-3">
               <div className="text-4xl">🔍</div>
               <p className="text-sm font-semibold text-[#2D2A26]">
-                No dishes found matching your filter
+                {allRecipes.length ? 'No dishes found matching your filter' : 'No recipes have been published yet'}
               </p>
+              {!allRecipes.length && (
+                <p className="text-xs text-gray-500">Become a Chef and share the first recipe with the community.</p>
+              )}
               <Button
                 variant="outline"
                 size="sm"

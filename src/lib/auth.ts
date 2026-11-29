@@ -1,39 +1,44 @@
-import { DEMO_USER } from './demo'
+import { createClient } from '@/lib/supabase/server'
 
 export interface SessionUser {
   id: string
   name: string
   email?: string
   language: string
-  avatarUrl?: string
-  isDemo: boolean
+  isCook: boolean
+  isDemo: false
 }
 
-/**
- * Returns current authenticated user or falls back to standard local Demo User
- */
-export async function getSessionUser(request?: Request): Promise<SessionUser> {
-  const hasSupabase = !!process.env.NEXT_PUBLIC_SUPABASE_URL && !!process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+export class AuthenticationError extends Error {
+  constructor(message = 'Authentication required') {
+    super(message)
+    this.name = 'AuthenticationError'
+  }
+}
 
-  if (hasSupabase && request) {
-    try {
-      const authHeader = request.headers.get('authorization')
-      if (authHeader?.startsWith('Bearer ')) {
-        // If Bearer token is passed from client Supabase SDK
-        const token = authHeader.replace('Bearer ', '')
-        // Decode payload if connected
-        return {
-          id: 'connected-user-1',
-          name: 'Connected User',
-          language: 'en',
-          isDemo: false,
-        }
-      }
-    } catch (e) {
-      console.warn('Error reading auth header, using demo user', e)
-    }
+export async function getSessionUser(_request?: Request): Promise<SessionUser> {
+  const supabase = await createClient()
+  const { data: { user }, error } = await supabase.auth.getUser()
+
+  if (error || !user) throw new AuthenticationError()
+
+  const { data: profile, error: profileError } = await supabase
+    .from('profiles')
+    .select('display_name, preferred_language, is_cook')
+    .eq('id', user.id)
+    .single()
+
+  if (profileError || !profile) {
+    console.error('Authenticated user is missing a profile:', profileError)
+    throw new Error('User profile is unavailable.')
   }
 
-  // Demo user fallback
-  return DEMO_USER
+  return {
+    id: user.id,
+    name: profile.display_name || user.email?.split('@')[0] || 'Suvai user',
+    email: user.email,
+    language: profile.preferred_language,
+    isCook: profile.is_cook,
+    isDemo: false,
+  }
 }

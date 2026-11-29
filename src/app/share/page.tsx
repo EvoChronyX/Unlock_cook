@@ -20,7 +20,6 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { RecipeData } from '@/lib/constants'
 
 type WizardPhase = 'language' | 'speaking' | 'verify_all' | 'success'
 
@@ -133,8 +132,8 @@ const EIGHT_STEPS: StepConfig[] = [
     key: 'estimatedTime',
     number: 8,
     title: '8. Estimated Time to Complete',
-    subtitle: 'How many minutes does it take from prep to serving?',
-    placeholder: 'e.g. 20 minutes',
+    subtitle: 'Choose a recommended time or enter the total minutes.',
+    placeholder: '20',
     sampleByLang: {
       ta: '20 நிமிடங்கள் (20 mins)',
       en: '20 minutes',
@@ -150,9 +149,69 @@ const CATEGORIES: Array<'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks'> = [
   'Snacks',
 ]
 
+const COOK_TIME_OPTIONS = [
+  { value: '5', label: '5 minutes' },
+  { value: '30', label: '30 minutes' },
+  { value: '120', label: '120 minutes' },
+  { value: 'more', label: 'More than 120 minutes' },
+] as const
+
+function EstimatedTimePicker({
+  value,
+  onChange,
+}: {
+  value: string
+  onChange: (value: string) => void
+}) {
+  const selectedOption = value === '5' || value === '30' || value === '120'
+    ? value
+    : Number(value) > 120
+      ? 'more'
+      : null
+
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        {COOK_TIME_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => {
+              const nextValue = option.value === 'more'
+                ? Number(value) > 120 ? value : '121'
+                : option.value
+              onChange(nextValue)
+            }}
+            className={`min-h-11 rounded-xl border px-2 py-2 text-xs font-bold ${
+              selectedOption === option.value
+                ? 'border-[#00A896] bg-[#00A896] text-white'
+                : 'border-gray-200 bg-white text-[#2D2A26] hover:bg-gray-100'
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <label className="block space-y-1">
+        <span className="text-xs font-semibold text-gray-700">Total time in minutes</span>
+        <input
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          value={value}
+          onChange={(event) => onChange(event.target.value.replace(/\D/g, ''))}
+          placeholder="Enter minutes"
+          aria-label="Estimated total time in minutes"
+          className="h-11 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-[#2D2A26] focus:outline-none focus:ring-2 focus:ring-[#FFA400]"
+        />
+      </label>
+    </div>
+  )
+}
+
 export default function ShareRecipePage() {
   const router = useRouter()
-  const { user, isLoggedIn, isCook } = useAuth()
+  const { isLoggedIn, isCook } = useAuth()
 
   const [phase, setPhase] = useState<WizardPhase>('language')
   const [selectedLanguage, setSelectedLanguage] = useState<'ta' | 'en' | 'hi'>('ta')
@@ -173,10 +232,43 @@ export default function ShareRecipePage() {
   const [isRecording, setIsRecording] = useState(false)
   const [isEditingText, setIsEditingText] = useState(false)
   const [createdRecipeId, setCreatedRecipeId] = useState<string | null>(null)
+  const [isPreparing, setIsPreparing] = useState(false)
+  const [isPublishing, setIsPublishing] = useState(false)
+  const [preparationError, setPreparationError] = useState('')
+  const [publishError, setPublishError] = useState('')
+  const [clarifications, setClarifications] = useState<string[]>([])
+  const [clarificationAnswer, setClarificationAnswer] = useState('')
+  const [clarificationHistory, setClarificationHistory] = useState<string[]>([])
+  const [isApplyingClarification, setIsApplyingClarification] = useState(false)
+  const [clarificationError, setClarificationError] = useState('')
+  const [originalTranscript, setOriginalTranscript] = useState('')
+  const [audioTranscript, setAudioTranscript] = useState('')
+  const [originalAudio, setOriginalAudio] = useState<Blob | null>(null)
+  const [isRecordingOriginal, setIsRecordingOriginal] = useState(false)
+  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false)
+  const [audioKey, setAudioKey] = useState<string | null>(null)
+  const [audioError, setAudioError] = useState('')
+  const [structuredIngredients, setStructuredIngredients] = useState<Array<{
+    name: string
+    quantity: string | null
+    unit: string | null
+    note: string | null
+  }> | null>(null)
+  const [structuredSteps, setStructuredSteps] = useState<Array<{
+    step_number: number
+    instruction: string
+  }> | null>(null)
   const recognitionRef = useRef<any>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const recordingStreamRef = useRef<MediaStream | null>(null)
+  const audioChunksRef = useRef<Blob[]>([])
+  const recipeIdRef = useRef<string | null>(null)
 
   const currentStepConfig = EIGHT_STEPS[stepIdx]
   const currentValue = draft[currentStepConfig.key]
+  const canContinueCurrentStep = currentStepConfig.key === 'estimatedTime'
+    ? /^\d+$/.test(currentValue) && Number(currentValue) > 0
+    : !!currentValue.trim()
 
   useEffect(() => {
     return () => {
@@ -185,8 +277,83 @@ export default function ShareRecipePage() {
           recognitionRef.current.stop()
         } catch {}
       }
+      if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop()
+      recordingStreamRef.current?.getTracks().forEach((track) => track.stop())
     }
   }, [])
+
+  const startOriginalAudioRecording = async () => {
+    setAudioError('')
+    setAudioKey(null)
+    setAudioTranscript('')
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setAudioError('This browser does not support audio recording. You can still publish the written transcript.')
+      return
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const supportedType = ['audio/webm', 'audio/mp4', 'audio/ogg']
+        .find((type) => MediaRecorder.isTypeSupported(type))
+      const recorder = new MediaRecorder(stream, supportedType ? { mimeType: supportedType } : undefined)
+      audioChunksRef.current = []
+      recordingStreamRef.current = stream
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) audioChunksRef.current.push(event.data)
+      }
+      recorder.onstop = () => {
+        const contentType = recorder.mimeType.split(';')[0] || 'audio/webm'
+        setOriginalAudio(new Blob(audioChunksRef.current, { type: contentType }))
+        recordingStreamRef.current?.getTracks().forEach((track) => track.stop())
+        recordingStreamRef.current = null
+        setIsRecordingOriginal(false)
+      }
+      recorder.start()
+      mediaRecorderRef.current = recorder
+      setOriginalAudio(null)
+      setIsRecordingOriginal(true)
+    } catch (error) {
+      setAudioError(error instanceof Error ? error.message : 'Microphone access was not available.')
+    }
+  }
+
+  const stopOriginalAudioRecording = () => {
+    if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop()
+  }
+
+  const transcribeOriginalAudio = async () => {
+    if (!originalAudio) return
+    setAudioError('')
+    setIsTranscribingAudio(true)
+    const recipeId = recipeIdRef.current || crypto.randomUUID()
+    recipeIdRef.current = recipeId
+
+    try {
+      const formData = new FormData()
+      formData.append('audio', originalAudio, `original.${originalAudio.type.split('/')[1] || 'webm'}`)
+      formData.append('language', selectedLanguage)
+      formData.append('recipeId', recipeId)
+      const response = await fetch('/api/recipes/transcribe', { method: 'POST', body: formData })
+      const result = await response.json() as {
+        transcript?: string
+        audio_key?: string | null
+        audio_storage_error?: string
+        error?: string
+      }
+      if (!response.ok || !result.transcript) {
+        throw new Error(result.error || 'Audio transcription failed. Check your connection or remove the audio.')
+      }
+
+      setAudioTranscript(result.transcript)
+      setAudioKey(result.audio_key ?? null)
+      setAudioError(result.audio_storage_error || '')
+      if (clarifications.length > 0) setClarificationAnswer(result.transcript)
+    } catch (error) {
+      setAudioError(error instanceof Error ? error.message : 'Audio transcription failed.')
+    } finally {
+      setIsTranscribingAudio(false)
+    }
+  }
 
   // Start speaking for the active step
   const handleStartRecording = () => {
@@ -228,7 +395,7 @@ export default function ShareRecipePage() {
     }
   }
 
-  // Stop recording and populate fallback sample if mic didn't capture text
+  // Stop recording; when browser recognition is unavailable, the user can type the transcript.
   const handleStopRecording = () => {
     setIsRecording(false)
     if (recognitionRef.current) {
@@ -236,11 +403,6 @@ export default function ShareRecipePage() {
         recognitionRef.current.stop()
       } catch {}
       recognitionRef.current = null
-    }
-
-    if (!String(draft[currentStepConfig.key]).trim()) {
-      const sample = currentStepConfig.sampleByLang[selectedLanguage]
-      updateField(currentStepConfig.key, sample)
     }
   }
 
@@ -256,13 +418,63 @@ export default function ShareRecipePage() {
     setDraft((prev) => ({ ...prev, [key]: value }))
   }
 
-  const handleContinueStep = () => {
+  const buildOriginalTranscript = () => EIGHT_STEPS
+    .map((step) => `${step.title}\n${String(draft[step.key]).trim()}`)
+    .filter((section) => section.split('\n')[1])
+    .join('\n\n')
+
+  const handleContinueStep = async () => {
+    if (isRecording) handleStopRecording()
     setIsRecording(false)
     setIsEditingText(false)
     if (stepIdx < EIGHT_STEPS.length - 1) {
       setStepIdx((prev) => prev + 1)
     } else {
-      setPhase('verify_all')
+      const transcript = buildOriginalTranscript()
+      setOriginalTranscript(transcript)
+      setPreparationError('')
+      setIsPreparing(true)
+      try {
+        const response = await fetch('/api/recipes/structure', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transcript, language: selectedLanguage }),
+        })
+        const result = await response.json() as {
+          recipe?: {
+            title: string
+            description: string
+            language: 'en' | 'hi' | 'ta'
+            ingredients: Array<{ name: string; quantity: string | null; unit: string | null; note: string | null }>
+            steps: Array<{ step_number: number; instruction: string }>
+            clarifications: string[]
+          }
+          error?: string
+        }
+        if (!response.ok || !result.recipe) {
+          throw new Error(result.error || 'AI structuring is unavailable. You can still review and edit your draft.')
+        }
+
+        const ingredients = result.recipe.ingredients
+        const steps = result.recipe.steps
+        setStructuredIngredients(ingredients)
+        setStructuredSteps(steps)
+        setClarifications(result.recipe.clarifications || [])
+        setDraft((previous) => ({
+          ...previous,
+          dishName: result.recipe!.title,
+          whySpecial: result.recipe!.description || previous.whySpecial,
+          ingredients: ingredients.map((item) =>
+            [item.quantity, item.unit, item.name, item.note].filter(Boolean).join(' ')
+          ).join('\n'),
+          procedure: steps.map((step) => `${step.step_number}. ${step.instruction}`).join('\n'),
+        }))
+      } catch (error) {
+        setPreparationError(error instanceof Error ? error.message : 'AI structuring is unavailable. You can still edit your draft.')
+      } finally {
+        setIsPreparing(false)
+        setPhase('verify_all')
+      }
     }
   }
 
@@ -276,86 +488,162 @@ export default function ShareRecipePage() {
     }
   }
 
-  // Publish structured dish into localStorage
-  const handlePublish = () => {
-    const newId = `custom-${Date.now()}`
-    const parsedMinutes = parseInt(draft.estimatedTime.replace(/\D/g, ''), 10) || 20
-
-    const ingredientsList = draft.ingredients
-      .split(/[,;\n]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((item, idx) => ({
-        id: `ing-${idx}`,
-        name: item,
-        quantity: '',
-        unit: '',
-      }))
-
-    const stepsList = draft.procedure
-      .split(/[.।\n]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((instruction, idx) => ({
-        stepNumber: idx + 1,
-        instruction,
-      }))
-
-    const newRecipe: RecipeData = {
-      id: newId,
-      title: draft.dishName || 'Home-Style Spoken Dish',
-      description: draft.whySpecial || 'Shared by voice from a Suvai Chef.',
-      language: selectedLanguage,
-      category: draft.category,
-      cook: {
-        name: user?.name || 'Suvai Chef',
-        avatar:
-          user?.avatarUrl ||
-          'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80',
-        location: 'Home Kitchen',
-        badge: 'Verified Chef',
-      },
-      prepTime: Math.max(5, Math.floor(parsedMinutes * 0.4)),
-      cookTime: Math.max(5, Math.ceil(parsedMinutes * 0.6)),
-      servings: 4,
-      rating: 5.0,
-      reviewCount: 1,
-      cookedCount: 1,
-      viewCount: 1,
-      shareCount: 0,
-      bayesianRating: 4.85,
-      trendScore: 60,
-      image:
-        selectedLanguage === 'ta'
-          ? 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=800&auto=format&fit=crop&q=80'
-          : selectedLanguage === 'hi'
-          ? 'https://images.unsplash.com/photo-1626074353765-517a681e40be?w=800&auto=format&fit=crop&q=80'
-          : 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?w=800&auto=format&fit=crop&q=80',
-      ingredients:
-        ingredientsList.length > 0
-          ? ingredientsList
-          : [{ id: '1', name: draft.ingredients || 'Fresh home ingredients', quantity: '1', unit: 'portion' }],
-      steps:
-        stepsList.length > 0
-          ? stepsList
-          : [{ stepNumber: 1, instruction: draft.procedure || 'Cook gently and serve hot.' }],
-      tips: draft.importantNote ? [draft.importantNote] : [],
-      alternatives: draft.alternatives,
-      importantNote: draft.importantNote,
-      reviews: [],
-      isDemo: false,
+  const applyClarificationAnswer = async () => {
+    const answer = clarificationAnswer.trim() || audioTranscript.trim()
+    if (!answer) {
+      setClarificationError('Type an answer or transcribe your recorded answer first.')
+      return
     }
 
+    const answers = [...clarificationHistory, answer]
+    const transcript = [
+      originalTranscript || buildOriginalTranscript(),
+      `Additional details and answers from the cook:\n${answers.map((item, index) => `${index + 1}. ${item}`).join('\n')}`,
+    ].join('\n\n')
+
+    setClarificationError('')
+    setIsApplyingClarification(true)
     try {
-      const stored = localStorage.getItem('suvai_custom_recipes')
-      const existing = stored ? JSON.parse(stored) : []
-      localStorage.setItem('suvai_custom_recipes', JSON.stringify([newRecipe, ...existing]))
-    } catch (e) {
-      console.error(e)
+      const response = await fetch('/api/recipes/structure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transcript, language: selectedLanguage }),
+      })
+      const result = await response.json() as {
+        recipe?: {
+          title: string
+          description: string
+          ingredients: Array<{ name: string; quantity: string | null; unit: string | null; note: string | null }>
+          steps: Array<{ step_number: number; instruction: string }>
+          clarifications: string[]
+        }
+        error?: string
+      }
+      if (!response.ok || !result.recipe) {
+        throw new Error(result.error || 'The recipe could not be updated from that answer. Your answer is still saved here.')
+      }
+
+      const structured = result.recipe
+      setStructuredIngredients(structured.ingredients)
+      setStructuredSteps(structured.steps)
+      setClarifications(structured.clarifications || [])
+      setDraft((previous) => ({
+        ...previous,
+        dishName: structured.title,
+        whySpecial: structured.description || previous.whySpecial,
+        ingredients: structured.ingredients.map((item) =>
+          [item.quantity, item.unit, item.name, item.note].filter(Boolean).join(' ')
+        ).join('\n'),
+        procedure: structured.steps.map((step) => `${step.step_number}. ${step.instruction}`).join('\n'),
+      }))
+      setClarificationHistory(answers)
+      setClarificationAnswer('')
+      setAudioTranscript('')
+      setPreparationError('')
+    } catch (error) {
+      setClarificationError(error instanceof Error ? error.message : 'The recipe could not be updated from that answer.')
+    } finally {
+      setIsApplyingClarification(false)
+    }
+  }
+
+  const buildPublishTranscript = () => {
+    const baseTranscript = originalTranscript || buildOriginalTranscript()
+    const pendingAnswer = clarificationAnswer.trim() || audioTranscript.trim()
+    const answers = [...clarificationHistory, pendingAnswer].filter(Boolean)
+    if (!answers.length) return baseTranscript
+
+    return `${baseTranscript}\n\nAdditional details and answers from the cook:\n${answers
+      .map((answer, index) => `${index + 1}. ${answer}`)
+      .join('\n')}`
+  }
+
+  const saveTranscriptAsImportantNote = (transcript: string) => {
+    const text = transcript.trim()
+    if (!text) return
+
+    setDraft((previous) => {
+      const currentNote = previous.importantNote.trim()
+      if (currentNote.split('\n').includes(text)) return previous
+      return {
+        ...previous,
+        importantNote: currentNote ? `${currentNote}\n${text}` : text,
+      }
+    })
+  }
+
+  const handlePublish = async () => {
+    setPublishError('')
+    const ingredients = structuredIngredients || draft.ingredients
+      .split(/[,;\n]+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((name) => ({ name, quantity: null, unit: null, note: null }))
+    const steps = structuredSteps || draft.procedure
+      .split(/\n+|(?<=[.!?।])\s+/)
+      .map((instruction) => instruction.replace(/^\d+[.)]\s*/, '').trim())
+      .filter(Boolean)
+      .map((instruction, index) => ({ step_number: index + 1, instruction }))
+
+    if (!draft.dishName.trim() || !draft.whySpecial.trim() || !ingredients.length || !steps.length) {
+      setPublishError('Add a recipe name, description, at least one ingredient, and one cooking step before publishing.')
+      return
     }
 
-    setCreatedRecipeId(newId)
-    setPhase('success')
+    if (clarifications.length > 0 && !clarificationAnswer.trim() && !audioTranscript.trim()) {
+      setPublishError('Answer the clarification questions before publishing.')
+      return
+    }
+    const parsedMinutes = Number(draft.estimatedTime)
+    if (!Number.isInteger(parsedMinutes) || parsedMinutes < 1) {
+      setPublishError('Choose an estimated cooking time in whole minutes before publishing.')
+      return
+    }
+
+    const recipeId = recipeIdRef.current || crypto.randomUUID()
+    recipeIdRef.current = recipeId
+    setIsPublishing(true)
+    try {
+      const response = await fetch('/api/recipes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: recipeId,
+          title: draft.dishName.trim(),
+          title_original: selectedLanguage === 'en' ? undefined : draft.dishName.trim(),
+          description: draft.whySpecial.trim(),
+          language: selectedLanguage,
+          original_transcript: buildPublishTranscript(),
+          category: draft.category,
+          prep_time: null,
+          cook_time: Number.isFinite(parsedMinutes) ? parsedMinutes : null,
+          servings: null,
+          tips: [draft.importantNote.trim(), draft.alternatives.trim()].filter(Boolean),
+          audio_key: audioKey || undefined,
+          ingredients,
+          steps,
+        }),
+      })
+      const result = await response.json() as {
+        id?: string
+        error?: string
+        details?: { fieldErrors?: Record<string, string[]>; formErrors?: string[] }
+      }
+      if (!response.ok || !result.id) {
+        const detailMessages = [
+          ...(result.details?.formErrors || []),
+          ...Object.entries(result.details?.fieldErrors || {})
+            .flatMap(([field, messages]) => messages.map((message) => `${field}: ${message}`)),
+        ]
+        throw new Error([result.error || 'Recipe could not be published.', ...detailMessages].join(' '))
+      }
+      setCreatedRecipeId(result.id)
+      setPhase('success')
+    } catch (error) {
+      setPublishError(error instanceof Error ? error.message : 'Recipe could not be published.')
+    } finally {
+      setIsPublishing(false)
+    }
   }
 
   // Gate if user is not logged in or not a Chef yet
@@ -446,7 +734,7 @@ export default function ShareRecipePage() {
               }}
               className="w-full h-12 bg-[#FFA400] hover:bg-[#E08F00] text-white font-bold rounded-2xl text-sm shadow-md"
             >
-              <span>Start 8-Step Voice Recording</span>
+              <span>Start 8-Step Recipe Guide</span>
               <ArrowRight className="w-4 h-4 ml-1.5" />
             </Button>
           </div>
@@ -481,25 +769,32 @@ export default function ShareRecipePage() {
               <p className="text-xs text-gray-500">{currentStepConfig.subtitle}</p>
             </div>
 
-            {/* Category Quick Selector for Step 7 */}
-            {currentStepConfig.key === 'category' && (
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                {CATEGORIES.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => updateField('category', cat)}
-                    className={`py-3 rounded-2xl text-sm font-bold border transition-all ${
-                      draft.category === cat
-                        ? 'bg-[#00A896] text-white border-[#00A896] shadow-sm'
-                        : 'bg-[#F7F7F7] text-[#2D2A26] border-gray-200 hover:bg-gray-200'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-            )}
+            {currentStepConfig.key === 'estimatedTime' ? (
+              <EstimatedTimePicker
+                value={draft.estimatedTime}
+                onChange={(value) => updateField('estimatedTime', value)}
+              />
+            ) : (
+              <>
+                {/* Category Quick Selector for Step 7 */}
+                {currentStepConfig.key === 'category' && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    {CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => updateField('category', cat)}
+                        className={`py-3 rounded-2xl text-sm font-bold border transition-all ${
+                          draft.category === cat
+                            ? 'bg-[#00A896] text-white border-[#00A896] shadow-sm'
+                            : 'bg-[#F7F7F7] text-[#2D2A26] border-gray-200 hover:bg-gray-200'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
             {/* Giant Voice Microphone Button */}
             <div className="py-3 flex flex-col items-center justify-center space-y-3">
@@ -595,6 +890,9 @@ export default function ShareRecipePage() {
               </div>
             )}
 
+              </>
+            )}
+
             {/* Navigation Buttons */}
             <div className="flex items-center gap-3 pt-2">
               <Button
@@ -609,11 +907,11 @@ export default function ShareRecipePage() {
               <Button
                 type="button"
                 onClick={handleContinueStep}
-                disabled={!String(currentValue).trim()}
+                disabled={!canContinueCurrentStep || isPreparing}
                 className="flex-1 h-12 bg-[#FFA400] hover:bg-[#E08F00] text-white font-bold rounded-2xl text-sm shadow-md disabled:opacity-40"
               >
                 <span>
-                  {stepIdx === EIGHT_STEPS.length - 1 ? 'Verify All Details' : 'Okay, Continue'}
+                  {isPreparing ? 'Structuring recipe…' : stepIdx === EIGHT_STEPS.length - 1 ? 'Verify All Details' : 'Okay, Continue'}
                 </span>
                 <ArrowRight className="w-4 h-4 ml-1.5" />
               </Button>
@@ -632,6 +930,144 @@ export default function ShareRecipePage() {
               <p className="text-xs text-gray-500">
                 Verify all 8 sections below. Edit any field if needed, then click Publish!
               </p>
+            </div>
+
+            {preparationError && (
+              <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                {preparationError} Review and edit the details below before publishing.
+              </p>
+            )}
+            {clarifications.length > 0 && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                <p className="font-bold mb-1">Please clarify these details while reviewing:</p>
+                <ul className="list-disc pl-4 space-y-1">
+                  {clarifications.map((question, index) => <li key={`${question}-${index}`}>{question}</li>)}
+                </ul>
+                <label className="mt-3 block space-y-1.5">
+                  <span className="font-semibold">Your answer (you can record it below or type it here)</span>
+                  <textarea
+                    value={clarificationAnswer}
+                    onChange={(event) => {
+                      setClarificationAnswer(event.target.value)
+                      setClarificationError('')
+                    }}
+                    rows={3}
+                    className="w-full rounded-xl border border-sky-200 bg-white p-2.5 text-sm text-[#2D2A26] focus:outline-none focus:ring-2 focus:ring-[#FFA400]"
+                  />
+                </label>
+                {(clarificationAnswer.trim() || audioTranscript.trim()) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => saveTranscriptAsImportantNote(clarificationAnswer || audioTranscript)}
+                    className="mt-2 h-9 rounded-xl border-sky-300 px-3 text-xs"
+                  >
+                    Add transcript to Important Note
+                  </Button>
+                )}
+                {clarificationError && (
+                  <p role="alert" className="mt-2 text-red-700">{clarificationError}</p>
+                )}
+                <Button
+                  type="button"
+                  onClick={() => void applyClarificationAnswer()}
+                  disabled={isApplyingClarification || !(clarificationAnswer.trim() || audioTranscript.trim())}
+                  className="mt-3 h-9 rounded-xl bg-[#005B9A] px-3 text-xs font-bold text-white hover:bg-[#004879]"
+                >
+                  {isApplyingClarification ? 'Updating recipe…' : 'Update recipe with answer'}
+                </Button>
+              </div>
+            )}
+            {publishError && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                {publishError}
+              </p>
+            )}
+
+            <div className="rounded-xl border border-gray-200 bg-[#F7F7F7] p-3 space-y-2">
+              <p className="text-xs font-bold text-[#2D2A26]">Original audio (optional)</p>
+              <p className="text-[11px] text-gray-600">
+                Record a clarification answer or extra recipe details. Transcribed text is kept even if optional audio storage fails.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={isRecordingOriginal ? stopOriginalAudioRecording : startOriginalAudioRecording}
+                disabled={isPublishing}
+                className="h-10 rounded-xl border-gray-300 text-xs"
+              >
+                {isRecordingOriginal ? <Square className="w-4 h-4 mr-2" /> : <Mic className="w-4 h-4 mr-2" />}
+                {isRecordingOriginal ? 'Stop recording' : originalAudio ? 'Record again' : 'Record answer or extra details'}
+              </Button>
+              {originalAudio && !isRecordingOriginal && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-[11px] text-teal">
+                    {audioKey
+                      ? 'Transcript ready and audio stored.'
+                      : audioTranscript
+                        ? 'Transcript ready; audio file was not stored.'
+                        : `Audio recorded (${Math.ceil(originalAudio.size / 1024)} KB); transcription is optional.`}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void transcribeOriginalAudio()}
+                    disabled={isTranscribingAudio || isPublishing}
+                    className="h-8 rounded-lg px-2.5 text-[11px]"
+                  >
+                    {isTranscribingAudio ? 'Transcribing…' : audioKey ? 'Transcribe again' : 'Transcribe for review'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setOriginalAudio(null)
+                      setAudioKey(null)
+                      setAudioTranscript('')
+                      setAudioError('')
+                    }}
+                    disabled={isTranscribingAudio || isPublishing}
+                    className="h-8 rounded-lg px-2.5 text-[11px]"
+                  >
+                    Remove audio
+                  </Button>
+                </div>
+              )}
+              {audioTranscript && clarifications.length === 0 && (
+                <div className="space-y-2">
+                  <label htmlFor="audio-transcript" className="text-[11px] font-semibold text-gray-700">
+                    Transcription (edit it before adding it to the recipe)
+                  </label>
+                  <textarea
+                    id="audio-transcript"
+                    value={audioTranscript}
+                    onChange={(event) => setAudioTranscript(event.target.value)}
+                    rows={3}
+                    className="w-full rounded-xl border border-gray-300 bg-white p-2.5 text-sm text-[#2D2A26] focus:outline-none focus:ring-2 focus:ring-[#FFA400]"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => saveTranscriptAsImportantNote(audioTranscript)}
+                    className="h-9 rounded-xl px-3 text-xs"
+                  >
+                    Add transcript to Important Note
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void applyClarificationAnswer()}
+                    disabled={isApplyingClarification || !audioTranscript.trim()}
+                    className="h-9 rounded-xl px-3 text-xs"
+                  >
+                    {isApplyingClarification ? 'Updating recipe…' : 'Add spoken details to recipe'}
+                  </Button>
+                  {clarificationError && (
+                    <p role="alert" className="text-[11px] text-red-700">{clarificationError}</p>
+                  )}
+                </div>
+              )}
+              {audioError && <p role="alert" className="text-[11px] text-amber-800">{audioError}</p>}
             </div>
 
             <div className="space-y-4">
@@ -661,10 +1097,19 @@ export default function ShareRecipePage() {
                         </button>
                       ))}
                     </div>
+                  ) : step.key === 'estimatedTime' ? (
+                    <EstimatedTimePicker
+                      value={draft.estimatedTime}
+                      onChange={(value) => updateField('estimatedTime', value)}
+                    />
                   ) : (
                     <textarea
                       value={String(draft[step.key])}
-                      onChange={(e) => updateField(step.key, e.target.value)}
+                      onChange={(e) => {
+                        updateField(step.key, e.target.value)
+                        if (step.key === 'ingredients') setStructuredIngredients(null)
+                        if (step.key === 'procedure') setStructuredSteps(null)
+                      }}
                       rows={step.key === 'procedure' || step.key === 'ingredients' ? 3 : 2}
                       className="w-full p-2.5 rounded-xl border border-gray-300 bg-white text-sm font-medium text-[#2D2A26] focus:outline-none focus:ring-2 focus:ring-[#FFA400]"
                     />
@@ -689,9 +1134,10 @@ export default function ShareRecipePage() {
               <Button
                 type="button"
                 onClick={handlePublish}
+                disabled={isPublishing || isPreparing || isRecordingOriginal || isTranscribingAudio}
                 className="flex-1 h-14 bg-[#FFA400] hover:bg-[#E08F00] text-white font-extrabold text-base rounded-2xl shadow-lg"
               >
-                <span>Publish Dish</span>
+                <span>{isPublishing ? 'Publishing…' : 'Publish Dish'}</span>
                 <CheckCircle2 className="w-5 h-5 ml-2" />
               </Button>
             </div>
@@ -712,7 +1158,7 @@ export default function ShareRecipePage() {
             </div>
 
             <div className="p-4 rounded-2xl bg-[#F7F7F7] border border-gray-200 text-left space-y-1">
-              <p className="text-xs font-bold text-[#005B9A]">{draft.category} • {draft.estimatedTime}</p>
+              <p className="text-xs font-bold text-[#005B9A]">{draft.category} • {draft.estimatedTime} minutes</p>
               <p className="text-xs text-gray-600 line-clamp-2">{draft.whySpecial}</p>
             </div>
 

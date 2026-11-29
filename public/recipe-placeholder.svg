@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
+  <rect width="800" height="500" fill="#FFF8EC"/>
+  <path d="M265 300h270a18 18 0 0 0 18-18v-14H247v14a18 18 0 0 0 18 18Z" fill="#E87924"/>
+  <path d="M275 254c0-69 56-125 125-125s125 56 125 125" fill="none" stroke="#145B52" stroke-width="18" stroke-linecap="round"/>
+  <path d="M400 102v-28m-46 36-12-24m104 24 12-24" stroke="#E87924" stroke-width="12" stroke-linecap="round"/>
+  <text x="400" y="365" text-anchor="middle" fill="#493126" font-family="sans-serif" font-size="32" font-weight="700">Suvai recipe</text>
+</svg>
