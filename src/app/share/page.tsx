@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { AppShell } from '@/components/layout/AppShell'
 import { useAuth } from '@/context/AuthContext'
+import { RECIPE_CATEGORIES, resolveCategoryFromSpeech, type RecipeCategory } from '@/lib/recipe-category'
 import {
   Mic,
   Square,
@@ -39,8 +40,15 @@ interface DishDraft {
   alternatives: string
   procedure: string
   importantNote: string
-  category: 'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks'
+  category: RecipeCategory
   estimatedTime: string
+}
+
+interface PublishIngredient {
+  name: string
+  quantity: string | null
+  unit: string | null
+  note: string | null
 }
 
 const EIGHT_STEPS: StepConfig[] = [
@@ -120,12 +128,12 @@ const EIGHT_STEPS: StepConfig[] = [
     key: 'category',
     number: 7,
     title: '7. Category',
-    subtitle: 'Speak or tap the category: Breakfast, Lunch, Dinner, or Snacks.',
-    placeholder: 'Lunch',
+    subtitle: 'Speak or tap the category. Choose Others if it was not mentioned.',
+    placeholder: 'Others',
     sampleByLang: {
-      ta: 'Lunch',
-      en: 'Lunch',
-      hi: 'Lunch',
+      ta: 'Others',
+      en: 'Others',
+      hi: 'Others',
     },
   },
   {
@@ -140,13 +148,6 @@ const EIGHT_STEPS: StepConfig[] = [
       hi: '20 मिनट (20 mins)',
     },
   },
-]
-
-const CATEGORIES: Array<'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks'> = [
-  'Breakfast',
-  'Lunch',
-  'Dinner',
-  'Snacks',
 ]
 
 const COOK_TIME_OPTIONS = [
@@ -224,7 +225,7 @@ export default function ShareRecipePage() {
     alternatives: '',
     procedure: '',
     importantNote: '',
-    category: 'Lunch',
+    category: 'Others',
     estimatedTime: '',
   })
 
@@ -248,12 +249,10 @@ export default function ShareRecipePage() {
   const [isTranscribingAudio, setIsTranscribingAudio] = useState(false)
   const [audioKey, setAudioKey] = useState<string | null>(null)
   const [audioError, setAudioError] = useState('')
-  const [structuredIngredients, setStructuredIngredients] = useState<Array<{
-    name: string
-    quantity: string | null
-    unit: string | null
-    note: string | null
-  }> | null>(null)
+  const [ingredientAudioBlobs, setIngredientAudioBlobs] = useState<Record<number, Blob>>({})
+  const [recordingIngredientIndex, setRecordingIngredientIndex] = useState<number | null>(null)
+  const [ingredientAudioError, setIngredientAudioError] = useState('')
+  const [structuredIngredients, setStructuredIngredients] = useState<PublishIngredient[] | null>(null)
   const [structuredSteps, setStructuredSteps] = useState<Array<{
     step_number: number
     instruction: string
@@ -262,6 +261,10 @@ export default function ShareRecipePage() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const recordingStreamRef = useRef<MediaStream | null>(null)
   const audioChunksRef = useRef<Blob[]>([])
+  const ingredientMediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const ingredientRecordingStreamRef = useRef<MediaStream | null>(null)
+  const ingredientAudioChunksRef = useRef<Blob[]>([])
+  const activeIngredientIndexRef = useRef<number | null>(null)
   const recipeIdRef = useRef<string | null>(null)
 
   const currentStepConfig = EIGHT_STEPS[stepIdx]
@@ -279,6 +282,10 @@ export default function ShareRecipePage() {
       }
       if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop()
       recordingStreamRef.current?.getTracks().forEach((track) => track.stop())
+      if (ingredientMediaRecorderRef.current?.state === 'recording') {
+        ingredientMediaRecorderRef.current.stop()
+      }
+      ingredientRecordingStreamRef.current?.getTracks().forEach((track) => track.stop())
     }
   }, [])
 
@@ -291,8 +298,9 @@ export default function ShareRecipePage() {
       return
     }
 
+    let stream: MediaStream | null = null
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const supportedType = ['audio/webm', 'audio/mp4', 'audio/ogg']
         .find((type) => MediaRecorder.isTypeSupported(type))
       const recorder = new MediaRecorder(stream, supportedType ? { mimeType: supportedType } : undefined)
@@ -313,12 +321,65 @@ export default function ShareRecipePage() {
       setOriginalAudio(null)
       setIsRecordingOriginal(true)
     } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop())
       setAudioError(error instanceof Error ? error.message : 'Microphone access was not available.')
     }
   }
 
   const stopOriginalAudioRecording = () => {
     if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop()
+  }
+
+  const startIngredientAudioRecording = async (ingredientIndex: number) => {
+    setIngredientAudioError('')
+    if (isRecordingOriginal) {
+      setIngredientAudioError('Stop the other recording before recording an ingredient.')
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setIngredientAudioError('This browser does not support audio recording. Browser-generated speech will still be available.')
+      return
+    }
+
+    let stream: MediaStream | null = null
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const supportedType = ['audio/webm', 'audio/mp4', 'audio/ogg']
+        .find((type) => MediaRecorder.isTypeSupported(type))
+      const recorder = new MediaRecorder(stream, supportedType ? { mimeType: supportedType } : undefined)
+      ingredientAudioChunksRef.current = []
+      activeIngredientIndexRef.current = ingredientIndex
+      ingredientRecordingStreamRef.current = stream
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) ingredientAudioChunksRef.current.push(event.data)
+      }
+      recorder.onstop = () => {
+        const contentType = recorder.mimeType.split(';')[0] || 'audio/webm'
+        const blob = new Blob(ingredientAudioChunksRef.current, { type: contentType })
+        const recordedIndex = activeIngredientIndexRef.current
+        if (recordedIndex !== null && blob.size > 0) {
+          setIngredientAudioBlobs((previous) => ({ ...previous, [recordedIndex]: blob }))
+        } else {
+          setIngredientAudioError('No audio was captured. Please try recording that ingredient again.')
+        }
+        ingredientRecordingStreamRef.current?.getTracks().forEach((track) => track.stop())
+        ingredientRecordingStreamRef.current = null
+        activeIngredientIndexRef.current = null
+        setRecordingIngredientIndex(null)
+      }
+      recorder.start()
+      ingredientMediaRecorderRef.current = recorder
+      setRecordingIngredientIndex(ingredientIndex)
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop())
+      setIngredientAudioError(error instanceof Error ? error.message : 'Microphone access was not available.')
+    }
+  }
+
+  const stopIngredientAudioRecording = () => {
+    if (ingredientMediaRecorderRef.current?.state === 'recording') {
+      ingredientMediaRecorderRef.current.stop()
+    }
   }
 
   const transcribeOriginalAudio = async () => {
@@ -377,11 +438,7 @@ export default function ShareRecipePage() {
             }
             const trimmed = spoken.trim()
             if (currentStepConfig.key === 'category') {
-              const lower = trimmed.toLowerCase()
-              if (lower.includes('break')) updateField('category', 'Breakfast')
-              else if (lower.includes('din')) updateField('category', 'Dinner')
-              else if (lower.includes('snack')) updateField('category', 'Snacks')
-              else updateField('category', 'Lunch')
+              updateField('category', resolveCategoryFromSpeech(trimmed))
             } else {
               updateField(currentStepConfig.key, trimmed)
             }
@@ -417,6 +474,12 @@ export default function ShareRecipePage() {
   const updateField = (key: keyof DishDraft, value: string) => {
     setDraft((prev) => ({ ...prev, [key]: value }))
   }
+
+  const getPublishIngredients = (): PublishIngredient[] => structuredIngredients || draft.ingredients
+    .split(/[,;\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((name) => ({ name, quantity: null, unit: null, note: null }))
 
   const buildOriginalTranscript = () => EIGHT_STEPS
     .map((step) => `${step.title}\n${String(draft[step.key]).trim()}`)
@@ -458,6 +521,7 @@ export default function ShareRecipePage() {
         const ingredients = result.recipe.ingredients
         const steps = result.recipe.steps
         setStructuredIngredients(ingredients)
+        setIngredientAudioBlobs({})
         setStructuredSteps(steps)
         setClarifications(result.recipe.clarifications || [])
         setDraft((previous) => ({
@@ -525,6 +589,7 @@ export default function ShareRecipePage() {
 
       const structured = result.recipe
       setStructuredIngredients(structured.ingredients)
+      setIngredientAudioBlobs({})
       setStructuredSteps(structured.steps)
       setClarifications(structured.clarifications || [])
       setDraft((previous) => ({
@@ -574,11 +639,7 @@ export default function ShareRecipePage() {
 
   const handlePublish = async () => {
     setPublishError('')
-    const ingredients = structuredIngredients || draft.ingredients
-      .split(/[,;\n]+/)
-      .map((item) => item.trim())
-      .filter(Boolean)
-      .map((name) => ({ name, quantity: null, unit: null, note: null }))
+    const ingredients = getPublishIngredients()
     const steps = structuredSteps || draft.procedure
       .split(/\n+|(?<=[.!?।])\s+/)
       .map((instruction) => instruction.replace(/^\d+[.)]\s*/, '').trim())
@@ -604,6 +665,29 @@ export default function ShareRecipePage() {
     recipeIdRef.current = recipeId
     setIsPublishing(true)
     try {
+      const ingredientsWithAudio: Array<PublishIngredient & { audio_key?: string }> = []
+      for (let index = 0; index < ingredients.length; index += 1) {
+        const audio = ingredientAudioBlobs[index]
+        if (!audio) {
+          ingredientsWithAudio.push(ingredients[index])
+          continue
+        }
+
+        const formData = new FormData()
+        formData.append('audio', audio, `ingredient-${index}.${audio.type.split('/')[1] || 'webm'}`)
+        formData.append('recipeId', recipeId)
+        formData.append('ingredientIndex', String(index))
+        const audioResponse = await fetch('/api/recipes/ingredient-audio', {
+          method: 'POST',
+          body: formData,
+        })
+        const audioResult = await audioResponse.json() as { audio_key?: string; error?: string }
+        if (!audioResponse.ok || !audioResult.audio_key) {
+          throw new Error(audioResult.error || `Recording for ingredient ${index + 1} could not be uploaded.`)
+        }
+        ingredientsWithAudio.push({ ...ingredients[index], audio_key: audioResult.audio_key })
+      }
+
       const response = await fetch('/api/recipes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -620,7 +704,7 @@ export default function ShareRecipePage() {
           servings: null,
           tips: [draft.importantNote.trim(), draft.alternatives.trim()].filter(Boolean),
           audio_key: audioKey || undefined,
-          ingredients,
+          ingredients: ingredientsWithAudio,
           steps,
         }),
       })
@@ -779,7 +863,7 @@ export default function ShareRecipePage() {
                 {/* Category Quick Selector for Step 7 */}
                 {currentStepConfig.key === 'category' && (
                   <div className="grid grid-cols-2 gap-2.5 pt-1">
-                    {CATEGORIES.map((cat) => (
+                    {RECIPE_CATEGORIES.map((cat) => (
                       <button
                         key={cat}
                         type="button"
@@ -1081,8 +1165,8 @@ export default function ShareRecipePage() {
                   </label>
 
                   {step.key === 'category' ? (
-                    <div className="grid grid-cols-4 gap-1.5 pt-1">
-                      {CATEGORIES.map((cat) => (
+                    <div className="grid grid-cols-3 gap-1.5 pt-1">
+                      {RECIPE_CATEGORIES.map((cat) => (
                         <button
                           key={cat}
                           type="button"
@@ -1105,14 +1189,58 @@ export default function ShareRecipePage() {
                   ) : (
                     <textarea
                       value={String(draft[step.key])}
+                      disabled={recordingIngredientIndex !== null}
                       onChange={(e) => {
                         updateField(step.key, e.target.value)
-                        if (step.key === 'ingredients') setStructuredIngredients(null)
+                        if (step.key === 'ingredients') {
+                          setStructuredIngredients(null)
+                          setIngredientAudioBlobs({})
+                        }
                         if (step.key === 'procedure') setStructuredSteps(null)
                       }}
                       rows={step.key === 'procedure' || step.key === 'ingredients' ? 3 : 2}
                       className="w-full p-2.5 rounded-xl border border-gray-300 bg-white text-sm font-medium text-[#2D2A26] focus:outline-none focus:ring-2 focus:ring-[#FFA400]"
                     />
+                  )}
+
+                  {step.key === 'ingredients' && (
+                    <div className="space-y-2 pt-2">
+                      <div>
+                        <p className="text-xs font-bold text-[#2D2A26]">Original ingredient recordings (optional)</p>
+                        <p className="text-[11px] text-gray-600">
+                          Record each ingredient separately. Browser-generated speech will also be available after publishing.
+                        </p>
+                      </div>
+                      {getPublishIngredients().map((ingredient, index) => {
+                        const isRecording = recordingIngredientIndex === index
+                        const hasRecording = !!ingredientAudioBlobs[index]
+                        const label = [ingredient.quantity, ingredient.unit, ingredient.name].filter(Boolean).join(' ')
+                        return (
+                          <div key={`${index}-${ingredient.name}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white p-2.5">
+                            <span className="min-w-0 flex-1 text-xs text-[#2D2A26]">{label}</span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => isRecording
+                                ? stopIngredientAudioRecording()
+                                : void startIngredientAudioRecording(index)}
+                              disabled={isPublishing || isRecordingOriginal || (recordingIngredientIndex !== null && !isRecording)}
+                              className="h-8 shrink-0 rounded-lg px-2.5 text-[11px]"
+                            >
+                              {isRecording
+                                ? <><Square className="mr-1.5 h-3.5 w-3.5" />Stop</>
+                                : <><Mic className="mr-1.5 h-3.5 w-3.5" />{hasRecording ? 'Record again' : 'Record original'}</>}
+                            </Button>
+                            {hasRecording && !isRecording && (
+                              <span className="w-full text-[10px] text-teal-700">Recording ready to upload</span>
+                            )}
+                          </div>
+                        )
+                      })}
+                      {ingredientAudioError && (
+                        <p role="alert" className="text-[11px] text-amber-800">{ingredientAudioError}</p>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}
@@ -1134,7 +1262,7 @@ export default function ShareRecipePage() {
               <Button
                 type="button"
                 onClick={handlePublish}
-                disabled={isPublishing || isPreparing || isRecordingOriginal || isTranscribingAudio}
+                disabled={isPublishing || isPreparing || isRecordingOriginal || recordingIngredientIndex !== null || isTranscribingAudio}
                 className="flex-1 h-14 bg-[#FFA400] hover:bg-[#E08F00] text-white font-extrabold text-base rounded-2xl shadow-lg"
               >
                 <span>{isPublishing ? 'Publishing…' : 'Publish Dish'}</span>

@@ -45,9 +45,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true)
   const [authError, setAuthError] = useState<string | null>(null)
 
+  const isSessionMissingError = (error: unknown): boolean =>
+    error instanceof Error && error.name === 'AuthSessionMissingError'
+
   const loadProfile = useCallback(async (supabase: ReturnType<typeof createClient>, authUser: User | null) => {
     if (!authUser) {
       setUser(null)
+      setAuthError(null)
       return
     }
 
@@ -91,6 +95,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then(async ({ data: { user: authUser }, error }) => {
         if (!mounted) return
         if (error) {
+          if (isSessionMissingError(error)) {
+            console.debug('Auth session check: no active signed-in session.')
+            setAuthError(null)
+            setUser(null)
+            return
+          }
           console.error('Could not read Supabase session:', error)
           setAuthError(`Could not verify your session: ${error.message}`)
           setUser(null)
@@ -100,6 +110,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch((error: unknown) => {
         if (!mounted) return
+        if (isSessionMissingError(error)) {
+          console.debug('Auth session check: no active signed-in session.')
+          setAuthError(null)
+          setUser(null)
+          return
+        }
         console.error('Could not read Supabase session:', error)
         setAuthError(error instanceof Error
           ? `Could not contact Supabase while verifying your session: ${error.message}`

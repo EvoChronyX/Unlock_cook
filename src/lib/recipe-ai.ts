@@ -36,7 +36,7 @@ export async function structureRecipeWithAI(
   language: 'en' | 'hi' | 'ta'
 ): Promise<StructuredRecipe> {
   const apiKey = process.env.GROQ_API_KEY
-  if (!apiKey) throw new AiUnavailableError('Recipe structuring needs a GROQ_API_KEY.')
+  if (!apiKey) throw new AiUnavailableError('AI recipe structuring is unavailable right now. You can enter the recipe details manually.')
   if (!transcript.trim()) throw new Error('Transcript cannot be empty.')
 
   const groq = new Groq({ apiKey, timeout: 30000 })

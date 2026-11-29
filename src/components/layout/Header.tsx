@@ -137,7 +137,7 @@ export function Header({ title, showBack: _showBack, actions }: HeaderProps) {
               <span className="text-xs font-semibold text-gray-600">Account Role</span>
               {isCook ? (
                 <Badge className="bg-[#00A896] text-white text-xs">
-                  Chef Mode Unlocked (is_cook = true)
+                  Chef Mode Unlocked
                 </Badge>
               ) : (
                 <Badge variant="outline" className="text-xs border-[#005B9A] text-[#005B9A]">
@@ -202,8 +202,8 @@ export function Header({ title, showBack: _showBack, actions }: HeaderProps) {
               Upgrade to Chef Mode?
             </DialogTitle>
             <DialogDescription className="text-center text-xs text-gray-600 leading-relaxed">
-              Your profile will be upgraded to Cook status (<code>is_cook = true</code>), unlocking the voice-first <strong>Upload Dish</strong> button in your bottom navigation bar.
-            </DialogDescription>
+              Your profile will be upgraded to Cook status, unlocking the voice-first <strong>Upload Dish</strong> button in your bottom navigation bar.
+            </DialogDescription> 
           </DialogHeader>
 
           <div className="p-3 rounded-2xl bg-[#00A896]/10 border border-[#00A896]/20 text-xs text-[#006B60] flex items-start gap-2">

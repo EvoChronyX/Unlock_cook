@@ -2,8 +2,8 @@
 
 import { useState, useEffect, use, useCallback, useRef } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { useRecipe } from '@/hooks/use-recipes'
+import { RecipeReviewForm } from '@/components/recipe/RecipeReviewForm'
 import {
   ArrowLeft,
   Volume2,
@@ -19,7 +19,6 @@ import {
   CheckCircle2,
   Sparkles,
   Flame,
-  Star,
   Send,
   X,
   Clock
@@ -28,23 +27,8 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Badge } from '@/components/ui/badge'
 
-interface BrowserRecognitionEvent {
-  results: ArrayLike<ArrayLike<{ transcript: string }>>
-}
-
-interface BrowserRecognition {
-  lang: string
-  onresult: ((event: BrowserRecognitionEvent) => void) | null
-  onerror: (() => void) | null
-  onend: (() => void) | null
-  start: () => void
-}
-
-type BrowserRecognitionConstructor = new () => BrowserRecognition
-
 export default function CookingModePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const router = useRouter()
   const { recipe, isLoading, error: recipeError } = useRecipe(id)
   const [currentStepIndex, setCurrentStepIndex] = useState(0)
   const previousStepIndexRef = useRef(currentStepIndex)
@@ -53,6 +37,8 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
   const [voiceCommandFeedback, setVoiceCommandFeedback] = useState<string | null>(null)
   const [showAssistant, setShowAssistant] = useState(false)
   const [isCompleted, setIsCompleted] = useState(false)
+  const [completionStatus, setCompletionStatus] = useState<'idle' | 'saving' | 'saved' | 'not_saved'>('idle')
+  const [completionError, setCompletionError] = useState('')
   
   // Cooking assistant Q&A state
   const [question, setQuestion] = useState('')
@@ -65,27 +51,6 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
   ])
   const [isAnswering, setIsAnswering] = useState(false)
   const [assistantError, setAssistantError] = useState('')
-
-  // Review submission state for completion
-  const [completionRating, setCompletionRating] = useState(5)
-  const [spokenReviewText, setSpokenReviewText] = useState('')
-  const [isRecordingReview, setIsRecordingReview] = useState(false)
-  const [reviewSubmitted, setReviewSubmitted] = useState(false)
-  const [reviewError, setReviewError] = useState('')
-  const [isSubmittingReview, setIsSubmittingReview] = useState(false)
-
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem(`suvai_pending_review:${id}`)
-      if (saved) {
-        const draft = JSON.parse(saved) as { rating?: number; text?: string }
-        if (draft.rating) setCompletionRating(draft.rating)
-        if (draft.text) setSpokenReviewText(draft.text)
-      }
-    } catch (storageError) {
-      console.error('Could not restore pending review:', storageError)
-    }
-  }, [id])
 
   const steps = recipe?.steps || []
   const currentStep = steps[currentStepIndex]
@@ -204,6 +169,26 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
     } else {
       setIsCompleted(true)
       stopSpeaking()
+      void recordCookingCompletion()
+    }
+  }
+
+  const recordCookingCompletion = async () => {
+    setCompletionStatus('saving')
+    setCompletionError('')
+    try {
+      const response = await fetch(`/api/recipes/${id}/complete`, { method: 'POST' })
+      const result = await response.json() as { error?: string }
+      if (response.status === 401) {
+        setCompletionError('Sign in to save this cooking completion. You can still submit a review.')
+        setCompletionStatus('not_saved')
+        return
+      }
+      if (!response.ok) throw new Error(result.error || 'Cooking completion could not be saved.')
+      setCompletionStatus('saved')
+    } catch (error) {
+      setCompletionError(error instanceof Error ? error.message : 'Cooking completion could not be saved.')
+      setCompletionStatus('not_saved')
     }
   }
 
@@ -243,93 +228,6 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
       setAssistantError(requestError instanceof Error ? requestError.message : 'The assistant could not answer right now.')
     } finally {
       setIsAnswering(false)
-    }
-  }
-
-  const toggleReviewRecording = () => {
-    if (isRecordingReview) return
-    const speechWindow = window as Window & {
-      SpeechRecognition?: BrowserRecognitionConstructor
-      webkitSpeechRecognition?: BrowserRecognitionConstructor
-    }
-    const Recognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition
-    if (!Recognition) {
-      setReviewError('Speech recognition is not supported. Type your review below instead.')
-      return
-    }
-
-    try {
-      const recognition = new Recognition()
-      recognition.lang = recipe?.language === 'ta' ? 'ta-IN' : recipe?.language === 'hi' ? 'hi-IN' : 'en-IN'
-      recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript
-        setSpokenReviewText(transcript)
-        setIsRecordingReview(false)
-        setReviewError('')
-        void fetch('/api/recipes/reviews/extract', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ transcript, language: recipe?.language || 'en' }),
-        }).then(async (response) => {
-          const result = await response.json() as {
-            rating?: number
-            rating_was_spoken?: boolean
-            review_text?: string
-            error?: string
-          }
-          if (!response.ok) throw new Error(result.error || 'Could not structure the spoken review.')
-          if (result.rating) setCompletionRating(result.rating)
-          if (result.review_text) setSpokenReviewText(result.review_text)
-          if (result.rating_was_spoken === false) {
-            setReviewError('No rating was clearly spoken. Confirm or change the selected stars.')
-          }
-        }).catch((extractError: unknown) => {
-          setReviewError(extractError instanceof Error ? extractError.message : 'Could not structure the spoken review. You can edit it manually.')
-        })
-      }
-      recognition.onerror = () => {
-        setIsRecordingReview(false)
-        setReviewError('Could not recognize speech. You can type your review below.')
-      }
-      recognition.onend = () => setIsRecordingReview(false)
-      setIsRecordingReview(true)
-      recognition.start()
-    } catch (recordingError) {
-      setIsRecordingReview(false)
-      setReviewError(recordingError instanceof Error ? recordingError.message : 'Could not start speech recognition.')
-    }
-  }
-
-  const handleSubmitReview = async () => {
-    if (!recipe || !spokenReviewText.trim()) return
-    setReviewError('')
-    setIsSubmittingReview(true)
-    try {
-      const response = await fetch(`/api/recipes/${recipe.id}/reviews`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          rating: completionRating,
-          review_text: spokenReviewText.trim(),
-          language: recipe.language,
-        }),
-      })
-      const result = await response.json() as { error?: string }
-      if (response.status === 401) {
-        sessionStorage.setItem(`suvai_pending_review:${recipe.id}`, JSON.stringify({
-          rating: completionRating,
-          text: spokenReviewText,
-        }))
-        router.push(`/login?redirect=${encodeURIComponent(`/recipe/${recipe.id}/cook`)}`)
-        return
-      }
-      if (!response.ok) throw new Error(result.error || 'Review could not be saved.')
-      sessionStorage.removeItem(`suvai_pending_review:${recipe.id}`)
-      setReviewSubmitted(true)
-    } catch (submitError) {
-      setReviewError(submitError instanceof Error ? submitError.message : 'Review could not be saved.')
-    } finally {
-      setIsSubmittingReview(false)
     }
   }
 
@@ -638,72 +536,20 @@ export default function CookingModePage({ params }: { params: Promise<{ id: stri
               </p>
             </div>
 
-            {/* Spoken Review Box */}
-            {!reviewSubmitted ? (
-              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3 text-left">
-                <p className="text-xs font-bold text-saffron uppercase tracking-wider">
-                  Leave a Spoken Review (Voice-First)
-                </p>
-
-                {/* Rating Stars */}
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-white/70">Rating:</span>
-                  <div className="flex items-center gap-1">
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <button
-                        key={star}
-                        onClick={() => setCompletionRating(star)}
-                        className="p-1 hover:scale-110 transition-transform"
-                      >
-                        <Star
-                          className={`w-5 h-5 ${
-                            star <= completionRating
-                              ? 'fill-saffron text-saffron'
-                              : 'text-white/30'
-                          }`}
-                        />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Spoken record button */}
-                <div className="space-y-2">
-                  <Button
-                    onClick={toggleReviewRecording}
-                    className={`w-full h-11 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
-                      isRecordingReview
-                        ? 'bg-red-600 text-white animate-pulse'
-                        : 'bg-saffron text-white hover:bg-saffron-600'
-                    }`}
-                  >
-                    <Mic className="w-4 h-4" />
-                    <span>{isRecordingReview ? 'Recording... Say your review' : 'Speak Your Review ("4 stars, delicious!")'}</span>
-                  </Button>
-
-                  <textarea
-                    value={spokenReviewText}
-                    onChange={(event) => setSpokenReviewText(event.target.value)}
-                    placeholder="Type or correct your review..."
-                    rows={3}
-                    className="w-full rounded-xl border border-white/15 bg-black/40 p-2.5 text-xs text-white placeholder:text-white/40"
-                  />
-                </div>
-
-                {reviewError && <p role="alert" className="text-xs text-red-300">{reviewError}</p>}
-                <Button
-                  onClick={() => void handleSubmitReview()}
-                  disabled={!spokenReviewText.trim() || isSubmittingReview}
-                  className="w-full bg-teal hover:bg-teal-600 text-white text-xs font-bold h-10 rounded-xl"
-                >
-                  {isSubmittingReview ? 'Saving review...' : 'Confirm and Submit Review'}
-                </Button>
-              </div>
-            ) : (
-              <div className="p-3 bg-teal/20 border border-teal/40 rounded-xl text-teal-300 text-xs font-semibold">
-                ✓ Thank you! Your review has been recorded and added to the recipe stats.
-              </div>
+            {completionStatus === 'saving' && (
+              <p role="status" className="text-xs text-white/60">Saving cooking completion...</p>
             )}
+            {completionStatus === 'saved' && (
+              <p role="status" className="text-xs text-teal-200">Cooking completion saved.</p>
+            )}
+            {completionError && (
+              <p role="status" className="text-xs text-amber-200">{completionError}</p>
+            )}
+            <RecipeReviewForm
+              recipe={recipe}
+              returnTo={`/recipe/${recipe.id}/review`}
+              variant="dark"
+            />
 
             <div className="pt-2 flex items-center justify-center gap-3">
               <Link href={`/recipe/${recipe.id}`} className="flex-1">

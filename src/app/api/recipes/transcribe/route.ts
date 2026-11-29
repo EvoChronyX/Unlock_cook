@@ -27,7 +27,8 @@ export async function POST(request: NextRequest) {
 
     const apiKey = process.env.GROQ_API_KEY
     if (!apiKey) {
-      return NextResponse.json({ error: 'Voice transcription needs a GROQ_API_KEY. You can use browser speech recognition instead.' }, { status: 503 })
+      console.error('Voice transcription unavailable because GROQ_API_KEY is not configured.')
+      return NextResponse.json({ error: 'Voice transcription is unavailable right now. You can use browser speech recognition instead.' }, { status: 503 })
     }
 
     const formData = await request.formData()

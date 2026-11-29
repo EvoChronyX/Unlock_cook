@@ -23,7 +23,10 @@ export async function POST(request: NextRequest) {
     }
 
     const apiKey = process.env.GROQ_API_KEY
-    if (!apiKey) throw new AiUnavailableError('Spoken review processing needs a GROQ_API_KEY.')
+    if (!apiKey) {
+      console.error('Spoken review extraction unavailable because GROQ_API_KEY is not configured.')
+      throw new AiUnavailableError('Spoken review processing is unavailable right now. You can enter the review by typing.')
+    }
 
     const groq = new Groq({ apiKey, timeout: 30000 })
     const completion = await groq.chat.completions.create({

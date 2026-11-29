@@ -20,8 +20,8 @@ describe('Database recipe mapping', () => {
       created_at: '2026-11-29T00:00:00Z',
       profiles: { display_name: 'A Cook', avatar_url: null },
       ingredients: [
-        { id: 'ing-2', name: 'Lemon', quantity: '1', unit: 'piece', display_order: 1 },
-        { id: 'ing-1', name: 'Rice', quantity: '2', unit: 'cups', display_order: 0 },
+        { id: 'ing-2', name: 'Lemon', quantity: '1', unit: 'piece', audio_url: 'https://storage.example/lemon.webm', display_order: 1 },
+        { id: 'ing-1', name: 'Rice', quantity: '2', unit: 'cups', audio_url: null, display_order: 0 },
       ],
       recipe_steps: [
         { step_number: 2, instruction: 'Add lemon.' },
@@ -51,6 +51,7 @@ describe('Database recipe mapping', () => {
     expect(recipe.viewCount).toBe(1)
     expect(recipe.shareCount).toBe(1)
     expect(recipe.audioSampleUrl).toBe(row.audio_url)
+    expect(recipe.ingredients[1].audioSampleUrl).toBe('https://storage.example/lemon.webm')
     expect(recipe.isDemo).toBe(false)
   })
 })

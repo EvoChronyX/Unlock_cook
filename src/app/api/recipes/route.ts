@@ -12,7 +12,7 @@ const PublishRecipeSchema = z.object({
   description: z.string().max(2000).default(''),
   language: z.enum(['en', 'hi', 'ta']),
   original_transcript: z.string().trim().min(1).max(30000),
-  category: z.string().trim().min(1).max(60).default('Traditional'),
+  category: z.string().trim().min(1).max(60).default('Others'),
   prep_time: z.number().int().min(0).nullable().optional(),
   cook_time: z.number().int().min(0).nullable().optional(),
   servings: z.number().int().positive().nullable().optional(),
@@ -24,6 +24,7 @@ const PublishRecipeSchema = z.object({
     quantity: z.string().max(120).nullable().optional(),
     unit: z.string().max(80).nullable().optional(),
     note: z.string().max(500).nullable().optional(),
+    audio_key: z.string().max(500).optional(),
   })).min(1).max(100),
   steps: z.array(z.object({
     step_number: z.number().int().positive(),
@@ -114,7 +115,12 @@ export async function POST(request: NextRequest) {
 
     const body = parsedBody.data
     const expectedPrefix = `${user.id}/${body.id}/`
-    if ([body.audio_key, body.image_key].some((key) => key && !key.startsWith(expectedPrefix))) {
+    const mediaKeys = [
+      body.audio_key,
+      body.image_key,
+      ...body.ingredients.map((ingredient) => ingredient.audio_key),
+    ]
+    if (mediaKeys.some((key) => key && !key.startsWith(expectedPrefix))) {
       return NextResponse.json({ error: 'Uploaded media must belong to this recipe and account.' }, { status: 400 })
     }
 
@@ -142,7 +148,13 @@ export async function POST(request: NextRequest) {
         servings: body.servings,
         tips: body.tips,
         ingredients: body.ingredients.map((ingredient, index) => ({
-          ...ingredient,
+          name: ingredient.name,
+          quantity: ingredient.quantity,
+          unit: ingredient.unit,
+          note: ingredient.note,
+          audio_url: ingredient.audio_key
+            ? supabase.storage.from('recipe-audio').getPublicUrl(ingredient.audio_key).data.publicUrl
+            : null,
           display_order: index,
         })),
         steps: body.steps,

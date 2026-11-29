@@ -45,3 +45,6 @@ test-results/
 # Misc
 *.pem
 .cache/
+
+# Markdown files
+*.md

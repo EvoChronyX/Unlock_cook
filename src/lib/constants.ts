@@ -26,6 +26,7 @@ export interface IngredientItem {
   quantity: string
   unit?: string
   note?: string
+  audioSampleUrl?: string
 }
 
 export interface StepItem {

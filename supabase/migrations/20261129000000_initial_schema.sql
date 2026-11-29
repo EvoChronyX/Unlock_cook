@@ -20,7 +20,7 @@ create table public.recipes (
   original_transcript text not null,
   audio_url text,
   image_url text,
-  category text not null default 'Traditional',
+  category text not null default 'Others',
   prep_time integer check (prep_time is null or prep_time >= 0),
   cook_time integer check (cook_time is null or cook_time >= 0),
   servings integer check (servings is null or servings > 0),
@@ -37,6 +37,7 @@ create table public.ingredients (
   quantity text,
   unit text,
   note text,
+  audio_url text,
   display_order integer not null default 0
 );
 
@@ -296,7 +297,7 @@ begin
     payload ->> 'original_transcript',
     nullif(payload ->> 'audio_url', ''),
     nullif(payload ->> 'image_url', ''),
-    coalesce(payload ->> 'category', 'Traditional'),
+    coalesce(payload ->> 'category', 'Others'),
     nullif(payload ->> 'prep_time', '')::integer,
     nullif(payload ->> 'cook_time', '')::integer,
     nullif(payload ->> 'servings', '')::integer,
@@ -305,12 +306,13 @@ begin
   )
   returning id into created_recipe_id;
 
-  insert into public.ingredients (recipe_id, name, quantity, unit, note, display_order)
+  insert into public.ingredients (recipe_id, name, quantity, unit, note, audio_url, display_order)
   select created_recipe_id,
          ingredient ->> 'name',
          nullif(ingredient ->> 'quantity', ''),
          nullif(ingredient ->> 'unit', ''),
          nullif(ingredient ->> 'note', ''),
+         nullif(ingredient ->> 'audio_url', ''),
          coalesce((ingredient ->> 'display_order')::integer, ordinal - 1)
   from jsonb_array_elements(coalesce(payload -> 'ingredients', '[]'::jsonb))
        with ordinality as items(ingredient, ordinal);
@@ -366,10 +368,6 @@ begin
     raise exception 'Published recipe not found';
   end if;
 
-  insert into public.cooking_sessions (recipe_id, user_id)
-  values (target_recipe_id, auth.uid())
-  on conflict (recipe_id, user_id) do nothing;
-
   select completed_at into completed_at_value
   from public.cooking_sessions
   where recipe_id = target_recipe_id and user_id = auth.uid();
@@ -383,6 +381,40 @@ $$;
 
 revoke all on function public.submit_recipe_review(uuid, integer, text, text) from public;
 grant execute on function public.submit_recipe_review(uuid, integer, text, text) to authenticated;
+
+create or replace function public.complete_cooking_session(target_recipe_id uuid)
+returns timestamptz
+language plpgsql
+set search_path = ''
+as $$
+declare
+  completed_at_value timestamptz;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+
+  if not exists (
+    select 1 from public.recipes
+    where id = target_recipe_id and status = 'published'
+  ) then
+    raise exception 'Published recipe not found';
+  end if;
+
+  insert into public.cooking_sessions (recipe_id, user_id)
+  values (target_recipe_id, auth.uid())
+  on conflict (recipe_id, user_id) do nothing;
+
+  select completed_at into completed_at_value
+  from public.cooking_sessions
+  where recipe_id = target_recipe_id and user_id = auth.uid();
+
+  return completed_at_value;
+end;
+$$;
+
+revoke all on function public.complete_cooking_session(uuid) from public;
+grant execute on function public.complete_cooking_session(uuid) to authenticated;
 
 create policy "Users read their own cooking sessions"
 on public.cooking_sessions for select to authenticated

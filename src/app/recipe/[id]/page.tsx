@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import type { IngredientItem } from '@/lib/constants'
 
 export default function RecipeDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
@@ -38,6 +39,7 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
   const audioRef = useRef<HTMLAudioElement>(null)
   const [isPlayingOriginal, setIsPlayingOriginal] = useState(false)
   const [isPlayingTTS, setIsPlayingTTS] = useState(false)
+  const [speakingIngredientId, setSpeakingIngredientId] = useState<string | null>(null)
   const [checkedIngredients, setCheckedIngredients] = useState<Record<string, boolean>>({})
   const [saved, setSaved] = useState(false)
   const [copiedShare, setCopiedShare] = useState(false)
@@ -86,6 +88,7 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
     if (isPlayingTTS) {
       window.speechSynthesis.cancel()
       setIsPlayingTTS(false)
+      setSpeakingIngredientId(null)
       return
     }
 
@@ -93,6 +96,8 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
     setIsPlayingOriginal(false)
 
     window.speechSynthesis.cancel()
+    document.querySelectorAll<HTMLAudioElement>('[data-ingredient-audio]').forEach((audio) => audio.pause())
+    setSpeakingIngredientId(null)
 
     if (!recipe) return
 
@@ -126,15 +131,49 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
       audioRef.current.pause()
       return
     }
-    if (isPlayingTTS && typeof window !== 'undefined') {
+    if ((isPlayingTTS || speakingIngredientId) && typeof window !== 'undefined') {
       window.speechSynthesis.cancel()
       setIsPlayingTTS(false)
+      setSpeakingIngredientId(null)
     }
     try {
       await audioRef.current.play()
     } catch (playError) {
       console.error('Original audio playback failed:', playError)
     }
+  }
+
+  const handleToggleIngredientSpeech = (item: IngredientItem) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setTtsSupported(false)
+      return
+    }
+
+    if (speakingIngredientId === item.id) {
+      window.speechSynthesis.cancel()
+      setSpeakingIngredientId(null)
+      return
+    }
+
+    window.speechSynthesis.cancel()
+    audioRef.current?.pause()
+    document.querySelectorAll<HTMLAudioElement>('[data-ingredient-audio]').forEach((audio) => audio.pause())
+    setIsPlayingTTS(false)
+    setIsPlayingOriginal(false)
+
+    const quantity = [item.quantity, item.unit].filter(Boolean).join(' ')
+    const text = `${quantity ? `${quantity} ` : ''}${item.name}${item.note ? `. ${item.note}` : ''}`
+    const utterance = new SpeechSynthesisUtterance(text)
+    const langCode = recipe?.language === 'ta' ? 'ta-IN' : recipe?.language === 'hi' ? 'hi-IN' : 'en-IN'
+    utterance.lang = langCode
+    const voice = window.speechSynthesis.getVoices().find((candidate) => candidate.lang.startsWith(langCode.slice(0, 2)))
+    if (voice) utterance.voice = voice
+    utterance.rate = 0.95
+    utterance.onend = () => setSpeakingIngredientId(null)
+    utterance.onerror = () => setSpeakingIngredientId(null)
+
+    window.speechSynthesis.speak(utterance)
+    setSpeakingIngredientId(item.id)
   }
 
   const toggleIngredient = (id: string) => {
@@ -388,7 +427,15 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
                 src={recipe.audioSampleUrl}
                 controls
                 className="w-full"
-                onPlay={() => setIsPlayingOriginal(true)}
+                onPlay={() => {
+                  if (typeof window !== 'undefined') {
+                    window.speechSynthesis.cancel()
+                    setIsPlayingTTS(false)
+                    setSpeakingIngredientId(null)
+                  }
+                  document.querySelectorAll<HTMLAudioElement>('[data-ingredient-audio]').forEach((audio) => audio.pause())
+                  setIsPlayingOriginal(true)
+                }}
                 onPause={() => setIsPlayingOriginal(false)}
                 onEnded={() => setIsPlayingOriginal(false)}
               />
@@ -474,6 +521,46 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
                     {item.note && (
                       <p className="text-[10px] text-brown/50 italic">{item.note}</p>
                     )}
+                    <div className="mt-2 flex flex-wrap items-center gap-2" onClick={(event) => event.stopPropagation()}>
+                      {item.audioSampleUrl && (
+                        <audio
+                          data-ingredient-audio
+                          src={item.audioSampleUrl}
+                          controls
+                          preload="none"
+                          aria-label={`Original recording for ${item.name}`}
+                          className="w-full max-w-[260px]"
+                          onPlay={(event) => {
+                            if (typeof window !== 'undefined') {
+                              window.speechSynthesis.cancel()
+                              setIsPlayingTTS(false)
+                              setSpeakingIngredientId(null)
+                            }
+                            document.querySelectorAll<HTMLAudioElement>('[data-ingredient-audio]').forEach((audio) => {
+                              if (audio !== event.currentTarget) audio.pause()
+                            })
+                            audioRef.current?.pause()
+                            setIsPlayingOriginal(false)
+                          }}
+                        />
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => handleToggleIngredientSpeech(item)}
+                        aria-label={`${speakingIngredientId === item.id ? 'Stop speaking' : 'Speak'} ${item.name}`}
+                        className={`h-7 rounded-lg px-2 text-[10px] ${
+                          speakingIngredientId === item.id
+                            ? 'bg-teal text-white border-teal'
+                            : 'bg-white text-teal border-teal/40'
+                        }`}
+                      >
+                        {speakingIngredientId === item.id
+                          ? <VolumeX className="mr-1 h-3 w-3" />
+                          : <Volume2 className="mr-1 h-3 w-3" />}
+                        {speakingIngredientId === item.id ? 'Stop speaking' : 'Speak ingredient'}
+                      </Button>
+                    </div>
                   </div>
                   <span className={`text-xs font-semibold whitespace-nowrap ${
                     checked ? 'line-through text-brown/40' : 'text-saffron-800'
@@ -550,7 +637,7 @@ export default function RecipeDetailPage({ params }: { params: Promise<{ id: str
               </h3>
               <p className="text-[11px] text-brown/50">Spoken feedback from real home cooks</p>
             </div>
-            <Link href={`/recipe/${recipe.id}/cook`}>
+            <Link href={`/recipe/${recipe.id}/review`}>
               <Button size="sm" variant="outline" className="border-saffron text-saffron text-xs rounded-xl h-8">
                 <Mic className="w-3 h-3 mr-1" />
                 <span>Leave Review</span>

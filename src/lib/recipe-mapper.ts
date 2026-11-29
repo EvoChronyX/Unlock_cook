@@ -23,6 +23,7 @@ export interface RecipeRow {
     quantity: string | null
     unit: string | null
     note?: string | null
+    audio_url: string | null
     display_order: number
   }>
   recipe_steps: Array<{
@@ -84,6 +85,7 @@ export function toRecipeData(row: RecipeRow): RecipeData {
       quantity: ingredient.quantity || '',
       unit: ingredient.unit || '',
       note: ingredient.note ?? undefined,
+      audioSampleUrl: ingredient.audio_url ?? undefined,
       })),
     steps: row.recipe_steps
       .sort((a, b) => a.step_number - b.step_number)
