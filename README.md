@@ -4,6 +4,11 @@ Suvai is a multilingual recipe-sharing app built with Next.js and Supabase, with
 
 ### Try Suvai app now: https://suvai-rosy.vercel.app/
 
+For Login credentials :
+
+- Signup : Use any name, mail address & set your password
+- SignIn :  Email: ram@gmail.com Password: ram1234
+
 ## What you can do
 
 - Discover recipes by searching for dishes, ingredients, or cooks; filter by language and category.
