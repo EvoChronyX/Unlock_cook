@@ -65,8 +65,5 @@ Provide configuration through your local `.env.local` (npm) or `.env` (Docker Co
 
 Without Supabase configuration, sign-in and database-backed features are unavailable. Without Groq, AI-powered recipe structuring, transcription, spoken-review processing, and cooking Q&A are unavailable. Browser speech features depend on browser support and installed voices.
 
-## Database and sample data
-
-Apply the SQL files in [`supabase/migrations/`](supabase/migrations/) to your Supabase project in filename order. The optional [`supabase/seed.sql`](supabase/seed.sql) is reference sample data only: it is not run by npm or Docker Compose, and Docker excludes it from the build context.
 
 
