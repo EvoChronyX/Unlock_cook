@@ -2,6 +2,8 @@
 
 Suvai is a multilingual recipe-sharing app built with Next.js and Supabase, with optional Groq-powered AI. We created it to help home cooks preserve family recipes and make them easier for others to discover and follow. It supports English, Tamil, and Hindi, with voice-assisted recipe entry and hands-free cooking.
 
+### Try Suvai app now: https://suvai-rosy.vercel.app/
+
 ## What you can do
 
 - Discover recipes by searching for dishes, ingredients, or cooks; filter by language and category.
