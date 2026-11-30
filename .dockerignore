@@ -9,3 +9,6 @@ playwright-report
 test-results
 uploads
 *.log
+
+# Reference-only data; Docker must not copy or execute the manual seed.
+supabase/seed.sql

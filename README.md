@@ -51,9 +51,20 @@ Open [http://localhost:3000](http://localhost:3000). Without Supabase settings, 
 
 ## Run with Docker
 
-Docker packages the Next.js application and its production dependencies into an image. Docker Compose builds and runs that image, then maps the app's port 3000 to port 3000 on your computer. The database is hosted by Supabase, so this Compose setup does not start a second local PostgreSQL server.
+Docker packages the current checkout of the Next.js application and its production dependencies into an image. Docker Compose builds and runs that image, then maps the app's port 3000 to port 3000 on your computer. The database is hosted by Supabase, so this Compose setup does not start a second local PostgreSQL server.
 
-Copy the example environment file and add your Supabase values. `GROQ_API_KEY` is optional:
+Compose never runs database migrations or seed scripts. `supabase/seed.sql` is manual reference data and is excluded from the Docker build context.
+
+The image does not contain API keys. Compose reads configuration from the shell or a local `.env` file. The variable names are:
+
+- `NEXT_PUBLIC_SUPABASE_URL` — Supabase project URL; needed for authentication and database features and embedded into the client bundle at build time.
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — Supabase publishable key; needed for authentication and database features and embedded at build time.
+- `GROQ_API_KEY` — optional server-side key for AI features; supplied at container runtime, not baked into the image.
+- `GROQ_MODEL` — optional Groq model name.
+- `NEXT_PUBLIC_APP_URL` — optional application URL; defaults to `http://localhost:3000`.
+- `APP_PORT` — optional host port; defaults to `3000`.
+
+To run Supabase-backed features, copy the example environment file and provide your own Supabase values. Groq is optional:
 
 ```powershell
 Copy-Item .env.example .env
